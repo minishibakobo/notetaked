@@ -120,12 +120,15 @@ struct Serve: AsyncParsableCommand {
                 sleep: { try await Task.sleep(for: .seconds($0)) },
                 emit: { await stdioControl.send($0) },
                 fusion: fusion, glossary: glossaryProvider))
+        let liveConfig = ServeSession.LiveConfig(mode: liveMode, fusion: fusion, glossary: glossaryProvider)
         let session = ServeSession(
             outputDirectory: outputURL, owner: owner, sourceOption: sourceOption,
             locale: selectedLocale, control: stdioControl, device: device,
             archive: archive, finalizer: finalizer, inputDeviceUID: inputDeviceUID,
-            liveConfig: ServeSession.LiveConfig(
-                mode: liveMode, fusion: fusion, glossary: glossaryProvider))
+            liveConfig: liveConfig, files: DiskCaptureStateFiles(),
+            liveFactory: SystemServeLiveFactory(
+                outputDirectory: outputURL, owner: owner, sourceOption: sourceOption, locale: selectedLocale,
+                device: device, archive: archive, liveConfig: liveConfig))
 
         await stdioControl.send(
             .status(StatusEvent(recording: false, sources: [], outputDirectory: outputURL.path)))

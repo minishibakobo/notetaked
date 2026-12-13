@@ -1,0 +1,117 @@
+#if canImport(Speech)
+import Foundation
+import NotetakeCore
+import NotetakeEngine
+
+// `ServeSession`の差し替え口。テストが偽物を入れる所だけを口にし、本番の実装はこのファイルの末尾にある。
+
+/// serveの出力（stdoutへ1行ずつ書くevent）の送り先
+protocol ServeEventSink: Sendable {
+    func send(_ event: Event) async
+}
+
+extension StdioControl: ServeEventSink {}
+
+/// capture-daemonとやりとりする状態ファイルと、収録の`session.json`
+protocol CaptureStateFiles: Sendable {
+    func readDesired() throws -> CaptureDesiredState?
+    func writeDesired(_ state: CaptureDesiredState) throws
+    func readActual() throws -> CaptureActualState?
+    func writeSessionInfo(_ info: CaptureSessionInfo, sessionDirectory: URL) throws
+    func sessionInfoExists(sessionDirectory: URL) -> Bool
+}
+
+/// 収録1回のライブ処理のうち、`ServeSession`が使う分だけ
+protocol ServeLiveRecording: Sendable {
+    var events: AsyncStream<LiveRecordingEvent> { get }
+    func restore(reconciler: Reconciler, seq: Int) async throws
+    func begin() async throws
+    func stop() async -> LiveFailure?
+}
+
+extension LiveRecordingSession: ServeLiveRecording {}
+
+/// 収録ごとのライブ処理の作成。laneの作成の失敗は`prepareRecording`（`.status`の前）、
+/// セッションの作成・復元・開始の失敗は`beginLive`（`.status`の後）に出るので、作成は2段に分けてある
+protocol ServeLiveFactory: Sendable {
+    func makeLanes(sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary) async throws -> any ServeLiveLanes
+}
+
+/// 作ったlane。前の収録を閉じ終えた後に、`makeSession`でライブ処理にする
+protocol ServeLiveLanes: Sendable {
+    func makeSession(prefix: String, glossary: Glossary) throws -> any ServeLiveRecording
+}
+
+// MARK: - 本番の実装
+
+struct DiskCaptureStateFiles: CaptureStateFiles {
+    func readDesired() throws -> CaptureDesiredState? {
+        try JSONFile.read(CaptureDesiredState.self, from: CaptureStatePaths.captureDesiredURL)
+    }
+
+    func writeDesired(_ state: CaptureDesiredState) throws {
+        try JSONFile.write(state, to: CaptureStatePaths.captureDesiredURL)
+    }
+
+    func readActual() throws -> CaptureActualState? {
+        try JSONFile.read(CaptureActualState.self, from: CaptureStatePaths.captureActualURL)
+    }
+
+    func writeSessionInfo(_ info: CaptureSessionInfo, sessionDirectory: URL) throws {
+        try JSONFile.write(info, to: CaptureSessionPaths.sessionInfoURL(sessionDirectory: sessionDirectory))
+    }
+
+    func sessionInfoExists(sessionDirectory: URL) -> Bool {
+        FileManager.default.fileExists(
+            atPath: CaptureSessionPaths.sessionInfoURL(sessionDirectory: sessionDirectory).path)
+    }
+}
+
+/// 生音声はcapture-daemonが書くので、laneは書かずに読む（`.tail`）。
+/// micの優先度を先にし（待ち行列）、system音声の発話のownerは相手側にする
+@available(macOS 26, iOS 26, *)
+struct SystemServeLiveFactory: ServeLiveFactory {
+    let outputDirectory: URL
+    let owner: String
+    let sourceOption: ServeSession.SourceOption
+    let locale: Locale
+    let device: DeviceIdentity
+    let archive: SessionArchive
+    let liveConfig: ServeSession.LiveConfig
+
+    func makeLanes(sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary) async throws -> any ServeLiveLanes {
+        var lanes: [SourceLane] = []
+        for (source, ownerFor) in sourceOption.sources {
+            let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: liveConfig.mode)
+            lanes.append(
+                try SourceLane(
+                    configuration: .init(
+                        source: source, captureDirectory: sessionDirectory,
+                        inputDevice: source == .system ? .system : InputDeviceProbe.current(),
+                        inputMode: .tail(
+                            pcmURL: CaptureSessionPaths.pcmURL(sessionDirectory: sessionDirectory, source: source),
+                            metaURL: CaptureSessionPaths.metaURL(sessionDirectory: sessionDirectory, source: source),
+                            startAtEnd: startAtEnd),
+                        owner: ownerFor(owner), priority: source == .mic ? .mic : .watch),
+                    transcriber: transcriber))
+        }
+        return SystemServeLiveLanes(factory: self, lanes: lanes)
+    }
+}
+
+@available(macOS 26, iOS 26, *)
+private struct SystemServeLiveLanes: ServeLiveLanes {
+    let factory: SystemServeLiveFactory
+    let lanes: [SourceLane]
+
+    func makeSession(prefix: String, glossary: Glossary) throws -> any ServeLiveRecording {
+        try LiveRecordingSession(
+            configuration: .init(
+                prefix: prefix, outputDirectory: factory.outputDirectory, platform: .mac,
+                deviceID: factory.device.id, deviceName: factory.device.name, owner: factory.owner,
+                glossary: glossary, drainTimeout: factory.liveConfig.drainTimeout,
+                startedAt: SessionStore.date(fromPrefix: prefix, timeZone: .current)),
+            lanes: lanes, archive: factory.archive, fusion: factory.liveConfig.fusion)
+    }
+}
+#endif

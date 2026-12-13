@@ -39,13 +39,13 @@ actor ServeSession {
 
     /// 収録中の、ライブ処理と、その出来事をserveの出力へ渡す受け取り
     private struct LiveRun {
-        let session: LiveRecordingSession
+        let session: any ServeLiveRecording
         let consumer: Task<Void, Never>
     }
 
     /// 状態を収録中へ移した収録の、ライブ処理を始めるための材料。前の収録を閉じ終えた後に使う
     private struct PendingLive {
-        let lanes: [SourceLane]
+        let lanes: any ServeLiveLanes
         let glossary: Glossary
         let restored: (reconciler: Reconciler, lastSeq: Int)?
         /// serveの再起動で引き継いだ収録
@@ -56,11 +56,17 @@ actor ServeSession {
     private let owner: String
     private let sourceOption: SourceOption
     private let locale: Locale
-    private let control: StdioControl
+    private let control: any ServeEventSink
     private let device: DeviceIdentity
     /// micを固定したい入力機器のUID。nilなら既定の入力を使う
     private let inputDeviceUID: String?
     private let liveConfig: LiveConfig
+    private let files: any CaptureStateFiles
+    private let liveFactory: any ServeLiveFactory
+    /// prefixを作る時刻。テストが、同じ秒の開始と区切りを作るために差し替える
+    private let now: @Sendable () -> Date
+    /// 実状態を読む繰り返しの間隔。nilなら繰り返しを始めない（テストが`pollCaptureActualOnce()`で1回ずつ回す）
+    private let captureWatchInterval: Duration?
 
     private let archive: SessionArchive
     private let finalizer: FinalizeQueue
@@ -79,7 +85,7 @@ actor ServeSession {
     /// 直前に使ったprefix。同じ秒の中で開始と区切りが重なってもprefixが衝突しないよう、開始時刻をずらすのに使う
     private var lastPrefix: String?
     /// serveの寿命で1つ。収録ごとの記憶は`beginRecording`で消す
-    private var captureWatcher = CaptureActualWatcher(startedAtMS: ServeSession.ms(Date()))
+    private var captureWatcher: CaptureActualWatcher
     /// 望む状態を停止へ書けなかった。書けるまで1秒ごとに書き直す
     private var desiredStopPending = false
     /// 直前に読めなかった実状態の失敗。同じ失敗はlogへ1度だけ出す
@@ -94,8 +100,10 @@ actor ServeSession {
 
     init(
         outputDirectory: URL, owner: String, sourceOption: SourceOption, locale: Locale,
-        control: StdioControl, device: DeviceIdentity, archive: SessionArchive, finalizer: FinalizeQueue,
-        inputDeviceUID: String? = nil, liveConfig: LiveConfig
+        control: any ServeEventSink, device: DeviceIdentity, archive: SessionArchive, finalizer: FinalizeQueue,
+        inputDeviceUID: String? = nil, liveConfig: LiveConfig, files: any CaptureStateFiles,
+        liveFactory: any ServeLiveFactory, now: @escaping @Sendable () -> Date = { Date() },
+        captureWatchInterval: Duration? = .seconds(1)
     ) {
         self.outputDirectory = outputDirectory
         self.owner = owner
@@ -107,6 +115,11 @@ actor ServeSession {
         self.finalizer = finalizer
         self.inputDeviceUID = inputDeviceUID
         self.liveConfig = liveConfig
+        self.files = files
+        self.liveFactory = liveFactory
+        self.now = now
+        self.captureWatchInterval = captureWatchInterval
+        captureWatcher = CaptureActualWatcher(startedAtMS: Self.ms(now()))
     }
 
     /// serveが再起動する前から収録が続いていれば、同じ収録を引き継ぐ。収録中かどうかは望む状態のファイルで判断する。
@@ -114,7 +127,7 @@ actor ServeSession {
     func resumeIfRecording() async {
         let desired: CaptureDesiredState?
         do {
-            desired = try JSONFile.read(CaptureDesiredState.self, from: CaptureStatePaths.captureDesiredURL)
+            desired = try files.readDesired()
         } catch {
             await fail(.desiredState, "failed to read capture desired state: \(error)")
             return
@@ -147,13 +160,11 @@ actor ServeSession {
 
     /// 再起動の前に生音声のディレクトリが消えていても、段階2が出力先を辿れるよう`session.json`を書き直す
     private func restoreSessionInfoIfMissing(sessionDirectory: URL) throws {
-        let url = CaptureSessionPaths.sessionInfoURL(sessionDirectory: sessionDirectory)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
-        try FileManager.default.createDirectory(at: sessionDirectory, withIntermediateDirectories: true)
-        try JSONFile.write(
+        guard !files.sessionInfoExists(sessionDirectory: sessionDirectory) else { return }
+        try files.writeSessionInfo(
             CaptureSessionInfo(
                 outputDirectory: outputDirectory.path, device: device.id, deviceName: device.name, owner: owner),
-            to: url)
+            sessionDirectory: sessionDirectory)
     }
 
     func handle(_ command: Command) async {
@@ -208,23 +219,26 @@ actor ServeSession {
     /// `keepingCapture`は区切りの時だけtrue。取り込みの状態と入力機器を引き継ぎ、表示が途切れないようにする。
     /// 失敗したら、伝えて望む状態を停止へ戻し、nilを返す
     private func startNewRecording(keepingCapture: Bool) async -> String? {
-        var date = Date()
+        var date = now()
+        // 直前のprefixとの一致だけを見ると、ずらした時刻から実際の時刻へ戻った時（同じ秒の3回目）に、2つ前のprefixを再び使う。
+        // 先の収録の`timed.jsonl`と生音声ディレクトリへ重なるので、直前のprefixの時刻より前には戻さない
+        if let lastPrefix, let last = SessionStore.date(fromPrefix: lastPrefix, timeZone: .current), date <= last {
+            date = last
+        }
         while SessionStore.prefix(for: date, timeZone: .current) == lastPrefix {
             date.addTimeInterval(1)
         }
         let prefix = SessionStore.prefix(for: date, timeZone: .current)
         let sessionDirectory = CaptureSessionPaths.sessionDirectory(prefix: prefix)
         do {
-            try JSONFile.write(
+            try files.writeSessionInfo(
                 CaptureSessionInfo(
                     outputDirectory: outputDirectory.path, device: device.id, deviceName: device.name,
                     owner: owner),
-                to: CaptureSessionPaths.sessionInfoURL(sessionDirectory: sessionDirectory))
+                sessionDirectory: sessionDirectory)
             // 停止の書き直しが、ここで書く収録中を上書きしないよう、書く直前に取り下げる
             desiredStopPending = false
-            try JSONFile.write(
-                desiredState(.init(prefix: prefix, directory: sessionDirectory.path)),
-                to: CaptureStatePaths.captureDesiredURL)
+            try files.writeDesired(desiredState(.init(prefix: prefix, directory: sessionDirectory.path)))
             await recovered(.desiredState)
         } catch {
             await fail(.startRecording, "failed to start session: \(error)")
@@ -245,9 +259,9 @@ actor ServeSession {
         restored: (reconciler: Reconciler, lastSeq: Int)?, resuming: Bool = false
     ) async -> String? {
         let glossary = liveConfig.glossary()
-        let lanes: [SourceLane]
+        let lanes: any ServeLiveLanes
         do {
-            lanes = try await makeLanes(
+            lanes = try await liveFactory.makeLanes(
                 sessionDirectory: sessionDirectory, startAtEnd: startAtEnd, glossary: glossary)
         } catch {
             await fail(.startRecording, "failed to start live transcription: \(error)")
@@ -268,27 +282,6 @@ actor ServeSession {
         return prefix
     }
 
-    /// 生音声はcapture-daemonが書くので、laneは書かずに読む（`.tail`）。
-    /// micの優先度を先にし（待ち行列）、system音声の発話のownerは相手側にする
-    private func makeLanes(sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary) async throws -> [SourceLane] {
-        var lanes: [SourceLane] = []
-        for (source, ownerFor) in sourceOption.sources {
-            let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: liveConfig.mode)
-            lanes.append(
-                try SourceLane(
-                    configuration: .init(
-                        source: source, captureDirectory: sessionDirectory,
-                        inputDevice: source == .system ? .system : InputDeviceProbe.current(),
-                        inputMode: .tail(
-                            pcmURL: CaptureSessionPaths.pcmURL(sessionDirectory: sessionDirectory, source: source),
-                            metaURL: CaptureSessionPaths.metaURL(sessionDirectory: sessionDirectory, source: source),
-                            startAtEnd: startAtEnd),
-                        owner: ownerFor(owner), priority: source == .mic ? .mic : .watch),
-                    transcriber: transcriber))
-        }
-        return lanes
-    }
-
     /// ライブ処理を始める仕事を、前の収録を閉じ終えた後に行うよう登録する。
     /// 閉じ終える前に始めると、同じ`archive`の`current`を取り違える。lane（生音声を先頭から読む）は
     /// 始めるのが遅れても、音声を取りこぼさない
@@ -299,13 +292,7 @@ actor ServeSession {
     private func beginLive(prefix: String) async {
         guard let material = pending.removeValue(forKey: prefix) else { return }
         do {
-            let session = try LiveRecordingSession(
-                configuration: .init(
-                    prefix: prefix, outputDirectory: outputDirectory, platform: .mac, deviceID: device.id,
-                    deviceName: device.name, owner: owner, glossary: material.glossary,
-                    drainTimeout: liveConfig.drainTimeout,
-                    startedAt: SessionStore.date(fromPrefix: prefix, timeZone: .current)),
-                lanes: material.lanes, archive: archive, fusion: liveConfig.fusion)
+            let session = try material.lanes.makeSession(prefix: prefix, glossary: material.glossary)
             if let restored = material.restored {
                 try await session.restore(reconciler: restored.reconciler, seq: restored.lastSeq)
             }
@@ -338,7 +325,7 @@ actor ServeSession {
 
     // MARK: - ライブ処理の出来事
 
-    private func startConsuming(_ session: LiveRecordingSession, prefix: String) -> LiveRun {
+    private func startConsuming(_ session: any ServeLiveRecording, prefix: String) -> LiveRun {
         let events = session.events
         let consumer = Task { [weak self] in
             for await event in events {
@@ -377,7 +364,7 @@ actor ServeSession {
     /// 書けなければ、書けるまで実状態を読む繰り返しで書き直す
     private func writeDesiredStopped() async {
         do {
-            try JSONFile.write(desiredState(nil), to: CaptureStatePaths.captureDesiredURL)
+            try files.writeDesired(desiredState(nil))
             desiredStopPending = false
             await recovered(.desiredState)
         } catch {
@@ -389,7 +376,7 @@ actor ServeSession {
 
     private func retryDesiredStopped() async {
         do {
-            try JSONFile.write(desiredState(nil), to: CaptureStatePaths.captureDesiredURL)
+            try files.writeDesired(desiredState(nil))
             desiredStopPending = false
             await recovered(.desiredState)
             await control.send(.log("capture desired stateを停止へ書き直しました"))
@@ -401,13 +388,18 @@ actor ServeSession {
     /// 実状態を1秒ごとに読む処理を、まだ動いていなければ始める。
     /// actorの`init`ではselfを捕まえるTaskを作れないため、最初の収録で始める
     private func ensureCaptureWatch() {
-        guard captureWatchTask == nil else { return }
+        guard captureWatchTask == nil, let interval = captureWatchInterval else { return }
         captureWatchTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 await self.pollCaptureActual()
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: interval)
             }
         }
+    }
+
+    /// 実状態を読む繰り返しの1回分。テストが1回ずつ回す
+    func pollCaptureActualOnce() async {
+        await pollCaptureActual()
     }
 
     private func pollCaptureActual() async {
@@ -419,7 +411,7 @@ actor ServeSession {
         }
         let actual: CaptureActualState?
         do {
-            actual = try JSONFile.read(CaptureActualState.self, from: CaptureStatePaths.captureActualURL)
+            actual = try files.readActual()
             lastActualReadError = nil
         } catch {
             // 解釈できない実状態は、capture-daemonが応答していない時と同じに扱う。原因は1度だけlogへ出す
@@ -431,7 +423,7 @@ actor ServeSession {
             }
         }
         let changes = captureWatcher.observe(
-            actual, prefix: prefix, sources: sourceOption.sources.map(\.source), nowMS: Self.ms(Date()))
+            actual, prefix: prefix, sources: sourceOption.sources.map(\.source), nowMS: Self.ms(now()))
         if let snapshot = changes.snapshot {
             captureStatuses = snapshot.statuses
             micInput = snapshot.micInput
