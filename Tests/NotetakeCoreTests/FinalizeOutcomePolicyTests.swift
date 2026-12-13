@@ -47,3 +47,15 @@ import Testing
     #expect(FinalizeOverallProgress.label(of: FinalizeUpdate(stage: .recognition, fraction: 0, detail: "d")) == "一段目 d")
     #expect(FinalizeOverallProgress.label(of: FinalizeUpdate(stage: .fusion, fraction: 0, detail: "d")) == "二段目 d")
 }
+
+@Test func givingUpIsShownAsGaveUpWithTheReason() {
+    #expect(
+        FinalizeOutcomePolicy.gaveUp(prefix: "a", error: "x")
+            == FinalizeStateEvent(prefix: "a", phase: .gaveUp, detail: "x"))
+}
+
+@Test func waitingForAnAutomaticRetryIsShownAsFailedWithTheReasonAndTheRetryTime() {
+    #expect(
+        FinalizeOutcomePolicy.retrying(prefix: "a", error: "x", retryAt: 1_000)
+            == FinalizeStateEvent(prefix: "a", phase: .failed, detail: "x", retryAt: 1_000))
+}

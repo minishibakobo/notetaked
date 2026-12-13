@@ -163,7 +163,7 @@ final class AppModel {
             context: LiveIndicatorModel.RecordingContext(
                 isRecording: isRecording, captureStatuses: captureStatuses,
                 recordingStartedAtMS: recordingStartedAtMS, preferredInputDeviceUID: preferredInputDeviceUID,
-                lastTextAtMS: display.lastTextAtMS(for: source)))
+                lastTextAtMS: { [display] in display.lastTextAtMS(for: source) }))
     }
 
     /// daemonの更新が止まっていれば赤。daemonが動いていない間は判定しない
@@ -176,7 +176,7 @@ final class AppModel {
     func startRecording() {
         // capture-daemonがマイクを開く前に、モニターのAUHALを閉じ終えておく
         isStartPending = true
-        indicator.micLevelMonitor.stop()
+        indicator.stopMicMonitor()
         guard serve.send(.start) else {
             clearStartPending()
             return

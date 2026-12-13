@@ -66,8 +66,8 @@ struct LivePanelView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
-                        UtteranceList(display: appModel.display, timeFormatter: Self.timeFormatter, proxy: proxy)
-                        VolatileList(display: appModel.display, proxy: proxy)
+                        UtteranceList(display: appModel.display, timeFormatter: Self.timeFormatter)
+                        VolatileList(display: appModel.display)
                         Color.clear
                             .frame(height: 1)
                             .id(Self.bottomAnchorID)
@@ -175,7 +175,6 @@ private struct WrappingLayout: Layout {
 private struct UtteranceList: View {
     let display: LiveDisplayModel
     let timeFormatter: DateFormatter
-    let proxy: ScrollViewProxy
 
     var body: some View {
         ForEach(display.utterances) { utterance in
@@ -187,7 +186,6 @@ private struct UtteranceList: View {
 /// 認識中（未確定）のテキスト。mic → systemの順で並べる
 private struct VolatileList: View {
     let display: LiveDisplayModel
-    let proxy: ScrollViewProxy
 
     private var ordered: [(source: Source, text: String)] {
         [Source.mic, .system].compactMap { source in

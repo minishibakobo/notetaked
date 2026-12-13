@@ -157,8 +157,8 @@ final class MobileFinalizer {
             recovery.gaveUp.removeAll { excluding.contains($0) }
             for error in recovery.errors { Diag.log("finalize: 生音声を読めません: \(error)") }
             for prefix in recovery.gaveUp {
-                states[prefix] = FinalizeStateEvent(
-                    prefix: prefix, phase: .gaveUp, detail: "自動の再試行を使い切りました（確定中にアプリが落ち続けたため、自動では続けません）")
+                states[prefix] = FinalizeOutcomePolicy.gaveUp(
+                    prefix: prefix, error: "自動の再試行を使い切りました（確定中にアプリが落ち続けたため、自動では続けません）")
             }
             // 確定し直しの途中で落ちた収録は、依頼の人数のまま続きから行う
             for request in recovery.refinalizations {

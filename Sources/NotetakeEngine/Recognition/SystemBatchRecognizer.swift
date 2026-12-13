@@ -23,23 +23,32 @@ struct SystemBatchRecognizer: BatchRecognizer {
         case .speech:
             let module = SystemLiveRecognizer.makeTranscriber(locale: locale, reportingOptions: [])
             return try await analyze(module: module, source: source, progress: progress) {
-                var phrases: [TranscribedPhrase] = []
-                for try await result in module.results where result.isFinal {
-                    phrases.append(Self.phrase(of: SystemLiveRecognizer.makePiece(from: result, origin: Self.origin)))
+                try await Self.collectPhrases(module.results) {
+                    SystemLiveRecognizer.makePiece(from: $0, origin: Self.origin)
                 }
-                return phrases
             }
         case .dictation:
             // 確定を細かく切る`frequentFinalization`は、Sの確定と時刻で組にする粒度を揃えるため（ライブと同じ設定）
             let module = SystemLiveRecognizer.makeDictationTranscriber(locale: locale)
             return try await analyze(module: module, source: source, progress: progress) {
-                var phrases: [TranscribedPhrase] = []
-                for try await result in module.results where result.isFinal {
-                    phrases.append(Self.phrase(of: SystemLiveRecognizer.makePiece(from: result, origin: Self.origin)))
+                try await Self.collectPhrases(module.results) {
+                    SystemLiveRecognizer.makePiece(from: $0, origin: Self.origin)
                 }
-                return phrases
             }
         }
+    }
+
+    /// 結果の型は`SpeechTranscriber`と`DictationTranscriber`で別なので、`TranscriptPiece`への変換だけを呼び出し側から受ける
+    private static func collectPhrases<Results: AsyncSequence>(
+        _ results: Results, pieceOf: (Results.Element) -> TranscriptPiece
+    ) async throws -> [TranscribedPhrase] where Results.Element: Sendable {
+        var phrases: [TranscribedPhrase] = []
+        for try await result in results {
+            let piece = pieceOf(result)
+            guard piece.isFinal else { continue }
+            phrases.append(phrase(of: piece))
+        }
+        return phrases
     }
 
     /// 時刻を音声の先頭からのmsにするため、originはepoch 0

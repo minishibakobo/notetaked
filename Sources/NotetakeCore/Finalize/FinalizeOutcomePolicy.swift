@@ -39,6 +39,16 @@ public enum FinalizeOutcomePolicy {
         if let latestFinalizedRun {
             return FinalizeStateEvent(prefix: prefix, phase: .finalized, run: latestFinalizedRun)
         }
-        return FinalizeStateEvent(prefix: prefix, phase: .gaveUp, detail: error)
+        return gaveUp(prefix: prefix, error: error)
+    }
+
+    /// 自動の再試行を使い切った、または手動の確定し直しが実らなかった収録の状態
+    public static func gaveUp(prefix: String, error: String) -> FinalizeStateEvent {
+        FinalizeStateEvent(prefix: prefix, phase: .gaveUp, detail: error)
+    }
+
+    /// 自動の再試行の待ちに入った収録の状態。`retryAt`（epoch ms）に再試行する
+    public static func retrying(prefix: String, error: String, retryAt: Int64) -> FinalizeStateEvent {
+        FinalizeStateEvent(prefix: prefix, phase: .failed, detail: error, retryAt: retryAt)
     }
 }

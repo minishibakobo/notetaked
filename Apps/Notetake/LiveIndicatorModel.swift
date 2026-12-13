@@ -13,8 +13,8 @@ final class LiveIndicatorModel {
         var captureStatuses: [CaptureStatus]
         var recordingStartedAtMS: Int64?
         var preferredInputDeviceUID: String?
-        /// 判定するsourceの、このMacが取り込んだ最新の発話の終了時刻
-        var lastTextAtMS: Int64?
+        /// 判定するsourceの、このMacが取り込んだ最新の発話の終了時刻。全発話を走査するので、判定が要る時だけ呼ぶ
+        var lastTextAtMS: () -> Int64?
     }
 
     /// 停止中のマイク音量。ライブwindowが開いている間だけ動く
@@ -65,7 +65,7 @@ final class LiveIndicatorModel {
             captureReason: status?.reason,
             recording: context.isRecording,
             recordingStartedAtMS: context.recordingStartedAtMS,
-            lastTextAtMS: context.lastTextAtMS,
+            lastTextAtMS: context.lastTextAtMS(),
             nowMS: nowMS,
             lidClosedBuiltInMic: lidClosedBuiltInMic,
             zeroSilenceIsAnomaly: source == .mic))
@@ -88,6 +88,11 @@ final class LiveIndicatorModel {
         } else {
             micLevelMonitor.stop()
         }
+    }
+
+    /// 収録の開始でマイクを開く前に、モニターを止める
+    func stopMicMonitor() {
+        micLevelMonitor.stop()
     }
 
     /// ライブwindowが開いている間だけ、蓋とdaemonの更新時刻を1秒ごとに読み直す

@@ -317,11 +317,11 @@ actor FinalizeQueue {
                     prefix: job.prefix, latestFinalizedRun: await latestFinalizedRun(prefix: job.prefix), error: message))
         case .gaveUp:
             await reportFailure(job.prefix, "\(job.prefix): 確定処理を諦めました（自動の再試行を使い切りました）: \(message)")
-            await setState(FinalizeStateEvent(prefix: job.prefix, phase: .gaveUp, detail: message))
+            await setState(FinalizeOutcomePolicy.gaveUp(prefix: job.prefix, error: message))
         case .retry(let delay):
             let retryAt = Self.ms(dependencies.now().addingTimeInterval(delay))
             await dependencies.emit(.log("\(job.prefix): 確定処理に失敗しました。\(Int(delay / 60))分後に再試行します: \(message)"))
-            await setState(FinalizeStateEvent(prefix: job.prefix, phase: .failed, detail: message, retryAt: retryAt))
+            await setState(FinalizeOutcomePolicy.retrying(prefix: job.prefix, error: message, retryAt: retryAt))
             let prefix = job.prefix
             let sleep = dependencies.sleep
             retryTimers[prefix] = Task { [weak self] in
@@ -344,8 +344,7 @@ actor FinalizeQueue {
         for prefix in gaveUp {
             // 再起動で前のserveのエラーは消えるので、確定していないままの収録は報告し直す
             await reportFailure(prefix, "\(prefix): 確定処理を諦めました（自動の再試行を使い切りました）")
-            await setState(
-                FinalizeStateEvent(prefix: prefix, phase: .gaveUp, detail: "自動の再試行を使い切りました"))
+            await setState(FinalizeOutcomePolicy.gaveUp(prefix: prefix, error: "自動の再試行を使い切りました"))
         }
         for action in actions {
             switch action {
