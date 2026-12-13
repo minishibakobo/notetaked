@@ -303,9 +303,9 @@ private struct Rig {
                 emit: { await sink.send($0) },
                 fusion: fusion))
         session = ServeSession(
-            outputDirectory: output, owner: "山田太郎", sourceOption: sourceOption, locale: Locale(identifier: "ja-JP"),
+            outputDirectory: output, owner: "山田太郎", sourceOption: sourceOption,
             control: sink, device: DeviceIdentity(id: "mac1", name: "テストのMac"), archive: archive,
-            finalizer: finalizer, liveConfig: ServeSession.LiveConfig(fusion: fusion), files: files,
+            finalizer: finalizer, files: files,
             liveFactory: live, now: { baseDate }, captureWatchInterval: nil)
     }
 

@@ -77,12 +77,19 @@ struct SystemServeLiveFactory: ServeLiveFactory {
     let locale: Locale
     let device: DeviceIdentity
     let archive: SessionArchive
-    let liveConfig: ServeSession.LiveConfig
+    /// 認識の系統。Dの資材を用意できなければ`.single`
+    let mode: DualLiveRecognizer.Mode
+    /// 端末で1つの合成の入口。serveの寿命で1つなので、区切りの後も直前の発話の文脈が続く。
+    /// 呼び出し側が必ず渡す（既定で作ると、別のgateと待ち行列ができてしまう）。
+    /// modelが無ければ（Apple Intelligenceが無効）全ての発話を`.kept(.unavailable)`にする
+    let fusion: FusionService
+    /// 収録を閉じる時に、残った合成を待つ上限。応答しないmodelで、停止や区切りが長引かないようにする
+    var drainTimeout: Duration = .seconds(5)
 
     func makeLanes(sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary) async throws -> any ServeLiveLanes {
         var lanes: [SourceLane] = []
         for (source, ownerFor) in sourceOption.sources {
-            let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: liveConfig.mode)
+            let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: mode)
             lanes.append(
                 try SourceLane(
                     configuration: .init(
@@ -109,9 +116,9 @@ private struct SystemServeLiveLanes: ServeLiveLanes {
             configuration: .init(
                 prefix: prefix, outputDirectory: factory.outputDirectory, platform: .mac,
                 deviceID: factory.device.id, deviceName: factory.device.name, owner: factory.owner,
-                glossary: glossary, drainTimeout: factory.liveConfig.drainTimeout,
+                glossary: glossary, drainTimeout: factory.drainTimeout,
                 startedAt: SessionStore.date(fromPrefix: prefix, timeZone: .current)),
-            lanes: lanes, archive: factory.archive, fusion: factory.liveConfig.fusion)
+            lanes: lanes, archive: factory.archive, fusion: factory.fusion)
     }
 }
 #endif
