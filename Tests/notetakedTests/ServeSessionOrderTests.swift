@@ -58,6 +58,8 @@ private final class FakeSink: ServeEventSink, @unchecked Sendable {
             return "log:\(message)"
         case .finalizeState(let state):
             return "final:\(state.phase):\(state.prefix)"
+        case .utterance(let utterance):
+            return "utterance:\(utterance.text)"
         default:
             return "event"
         }
@@ -205,8 +207,13 @@ private final class FakeLiveFactory: ServeLiveFactory, @unchecked Sendable {
     private var firstEvents: [LiveRecordingEvent] = []
     private var requests: [Bool] = []
     private var made: [String: FakeLiveRecording] = [:]
+    private var lanesGate: Gate?
 
     init(timeline: Timeline) { self.timeline = timeline }
+
+    /// 以後の`makeLanes`は、`releaseLanes()`まで返らない（`start`が`await`の途中で止まっている時を作る）
+    func holdLanes() { lock.withLock { lanesGate = Gate(open: false) } }
+    func releaseLanes() async { await lock.withLock { lanesGate }?.open() }
 
     func holdStops() { lock.withLock { holdsStopValue = true } }
     func failLanes() { lock.withLock { failLanesValue = true } }
@@ -226,6 +233,7 @@ private final class FakeLiveFactory: ServeLiveFactory, @unchecked Sendable {
             return failLanesValue
         }
         timeline.add("lanes:\(sessionDirectory.lastPathComponent)")
+        await lock.withLock { lanesGate }?.wait()
         if fail { throw Boom() }
         return FakeLiveLanes(factory: self)
     }
@@ -315,6 +323,15 @@ private struct Rig {
                     start: 1_000, end: 2_000, text: "暫定の発話")))
         try await archive.endCurrent(endedMS: 9_000)
     }
+}
+
+/// `Utterance`の初期化子は公開されていないので、`Reconciler`が作る発話を使う
+private func utterance(_ text: String) -> Utterance {
+    var reconciler = Reconciler()
+    let segment = Segment(
+        id: UUID(), session: "s", seq: 1, device: "mac1", deviceName: "n", owner: "山田太郎", platform: .mac,
+        source: .mic, input: InputDevice(name: "mic", uid: "m", spatial: false), start: 1_000, end: 2_000, text: text)
+    return reconciler.apply(.segment(segment))[0]
 }
 
 private func waitUntil(_ condition: @Sendable () async -> Bool) async {
@@ -472,27 +489,27 @@ private func settle() async {
 @Test func statusPrecedesFirstLiveEventOfNewRecording() async throws {
     let rig = Rig()
     defer { rig.cleanUp() }
-    rig.live.emitOnBegin([.log("最初の出来事")])
+    rig.live.emitOnBegin([.utterance(utterance("最初の出来事"))])
     let p0 = prefix(0)
     await rig.session.handle(.start)
-    await waitFor("log:最初の出来事", in: rig.timeline)
+    await waitFor("utterance:最初の出来事", in: rig.timeline)
 
-    #expect(rig.timeline.precedes("status:rec:\(p0)", "log:最初の出来事"))
+    #expect(rig.timeline.precedes("status:rec:\(p0)", "utterance:最初の出来事"))
 }
 
 @Test func statusOfARotatedRecordingPrecedesItsFirstLiveEvent() async throws {
     let rig = Rig()
     defer { rig.cleanUp() }
-    rig.live.emitOnBegin([.log("最初の出来事")])
+    rig.live.emitOnBegin([.utterance(utterance("最初の出来事"))])
     let p1 = prefix(1)
     await rig.session.handle(.start)
-    await waitFor("log:最初の出来事", in: rig.timeline)
+    await waitFor("utterance:最初の出来事", in: rig.timeline)
     await rig.session.handle(.rotate)
     await waitFor("begin:\(p1)", in: rig.timeline)
-    await waitUntil { rig.timeline.count(of: "log:最初の出来事") == 2 }
+    await waitUntil { rig.timeline.count(of: "utterance:最初の出来事") == 2 }
 
     #expect(rig.timeline.precedes("status:rec:\(p1)", "begin:\(p1)"))
-    let secondEvent = rig.timeline.all.lastIndex(of: "log:最初の出来事")
+    let secondEvent = rig.timeline.all.lastIndex(of: "utterance:最初の出来事")
     #expect(secondEvent != nil)
     #expect(secondEvent.map { $0 > (rig.timeline.index(of: "status:rec:\(p1)") ?? .max) } == true)
 }
@@ -630,7 +647,8 @@ private func desiredRecording(_ prefix: String) -> CaptureDesiredState {
     await rig.live.session(p0)?.releaseStop()
     await waitFor("begin:\(p1)", in: rig.timeline)
     await waitUntil { rig.sink.errorMessages.contains { $0.contains("failed to start live transcription") } }
-    await settle()
+    // quitは、裏の閉じる・始める仕事が全部終わるまで待つ。`beginLive`の失敗の後始末が終わった後に数える
+    await rig.session.handle(.quit)
 
     #expect(rig.timeline.count(of: "desired:stopped") == 1)
     #expect(rig.timeline.count(of: "status:stopped") == 1)
@@ -672,14 +690,22 @@ private func desiredRecording(_ prefix: String) -> CaptureDesiredState {
     rig.files.setStopWritesFail(true)
     await rig.session.handle(.stop)
     #expect(rig.timeline.contains("desired-failed:stopped"))
-
-    await rig.session.handle(.start)
     rig.files.setStopWritesFail(false)
-    await rig.session.pollCaptureActualOnce()
+
+    // 2回目の`start`を、望む状態の「収録中」を書いた後、収録中へ移る前の`await`（laneの作成）で止める。
+    // 収録中へ移った後は書き直しの分岐へ入らないので、この間でしか、取り下げ忘れの書き直しは上書きできない
+    rig.live.holdLanes()
+    let starting = Task { await rig.session.handle(.start) }
+    await waitFor("lanes:\(p1)", in: rig.timeline)
     await rig.session.pollCaptureActualOnce()
 
     #expect(rig.timeline.contains("desired:\(p1)"))
     #expect(!rig.timeline.contains("desired:stopped"), "新しい収録の望む状態を、取り下げ忘れた停止の書き直しで上書きしてはいけない")
+    #expect(rig.files.currentDesired?.recording?.prefix == p1)
+
+    await rig.live.releaseLanes()
+    await starting.value
+    await rig.session.pollCaptureActualOnce()
     #expect(rig.files.currentDesired?.recording?.prefix == p1)
 }
 
@@ -694,11 +720,14 @@ private func desiredRecording(_ prefix: String) -> CaptureDesiredState {
     await waitFor("begin:\(p0)", in: rig.timeline)
 
     let finished = Flag()
+    let timeline = rig.timeline
     let quit = Task {
         await rig.session.handle(.quit)
+        timeline.add("quit-returned")
         finished.set()
     }
     await waitFor("stop-start:\(p0)", in: rig.timeline)
+    // 「返らない」は時間でしか見られない（早く返るなら、この間に返る）。返った後の順序は、下の`precedes`が構造的に固める
     await settle()
     #expect(!finished.isSet, "閉じる仕事が終わるまで、quitは返らない")
     #expect(!rig.timeline.containsEntry(withPrefix: "final:"))
@@ -708,6 +737,7 @@ private func desiredRecording(_ prefix: String) -> CaptureDesiredState {
     await quit.value
 
     #expect(rig.timeline.precedes("stop-end:\(p0)", "final:waiting:\(p0)"))
+    #expect(rig.timeline.precedes("final:waiting:\(p0)", "quit-returned"))
     // 順番待ちを止めた後は、新しい仕事を受け付けない
     await rig.finalizer.enqueue(.init(prefix: "late", speakers: nil))
     #expect(!rig.timeline.contains("final:waiting:late"))
@@ -769,9 +799,9 @@ private final class Flag: @unchecked Sendable {
     await rig.session.handle(.rotate)
     await waitFor("begin:\(prefix(1))", in: rig.timeline)
 
-    #expect(rig.timeline.contains("status:rec:\(prefix(0))"))
-    #expect(rig.timeline.contains("status:rec:\(prefix(1))"))
-    #expect(prefix(0) != prefix(1))
+    let statuses = rig.timeline.all.filter { $0.hasPrefix("status:rec:") }
+    #expect(statuses.count == 2)
+    #expect(Set(statuses).count == 2, "同じ秒の開始と区切りは、別のprefixになる")
 }
 
 @Test func rotatingTwiceInTheSameSecondNeverReusesAnEarlierPrefix() async throws {
