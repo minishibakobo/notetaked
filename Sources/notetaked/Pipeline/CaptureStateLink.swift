@@ -8,10 +8,16 @@ struct CaptureStateLink: Sendable {
     /// 停止の書き直しが成功した時に伝える文。書けなかった時の失敗は書いた時に伝えてある
     static let stopRewrittenLog = "capture desired stateを停止へ書き直しました"
 
-    /// `poll`の結果。`stopRewritten`なら望む状態のエラーを回復として伝え、その後に`events`を順に送る
+    /// `poll`の結果。`stopRewritten`なら望む状態のエラーを回復として伝え、その後に
+    /// `log` -> `.status`（`statusChanged`の時）-> `.inputReset` -> `notices`の順に送る。
+    /// `.status`はここで作らない。logを送る`await`の間に停止が割り込むと、作っておいた収録中のstatusが
+    /// 停止のstatusの後に届くので、送る直前に`statusEvent(recordingPrefix:)`で作らせる
     struct Polled: Sendable {
         var stopRewritten = false
-        var events: [Event] = []
+        var log: String?
+        var statusChanged = false
+        var inputReset = false
+        var notices: [String] = []
     }
 
     private let files: any CaptureStateFiles
@@ -27,7 +33,7 @@ struct CaptureStateLink: Sendable {
     /// serveの寿命で1つ。収録ごとの記憶は`startWatching`で消す
     private var watcher: CaptureActualWatcher
     /// 望む状態を停止へ書けなかった。書けるまで1秒ごとに書き直す
-    private(set) var stopPending = false
+    private var stopPending = false
     /// 直前に読めなかった実状態の失敗。同じ失敗はlogへ1度だけ出す
     private var lastActualReadError: String?
     private var statuses: [CaptureStatus] = []
@@ -111,19 +117,17 @@ struct CaptureStateLink: Sendable {
             let message = "実状態を読めません: \(error)"
             if message != lastActualReadError {
                 lastActualReadError = message
-                polled.events.append(.log(message))
+                polled.log = message
             }
         }
         let changes = watcher.observe(actual, prefix: prefix, sources: sources, nowMS: Self.ms(now()))
         if let snapshot = changes.snapshot {
             statuses = snapshot.statuses
             micInput = snapshot.micInput
-            polled.events.append(.status(statusEvent(recordingPrefix: prefix)))
+            polled.statusChanged = true
         }
-        if changes.inputReset {
-            polled.events.append(.inputReset)
-        }
-        polled.events += changes.notices.map { .error($0) }
+        polled.inputReset = changes.inputReset
+        polled.notices = changes.notices
         return polled
     }
 
@@ -144,7 +148,7 @@ struct CaptureStateLink: Sendable {
         do {
             try files.writeDesired(desiredState(nil))
             stopPending = false
-            return Polled(stopRewritten: true, events: [.log(Self.stopRewrittenLog)])
+            return Polled(stopRewritten: true, log: Self.stopRewrittenLog)
         } catch {
             // 失敗は書いた時に伝えてある。書けるまで1秒ごとに続ける
             return Polled()

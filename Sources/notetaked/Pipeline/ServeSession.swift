@@ -224,17 +224,17 @@ actor ServeSession {
         prefix: String, sessionDirectory: URL, startAtEnd: Bool, keepingCapture: Bool,
         restored: (reconciler: Reconciler, lastSeq: Int)?, resuming: Bool = false
     ) async -> String? {
-        let glossary = glossary()
+        let terms = glossary()
         let lanes: any ServeLiveLanes
         do {
             lanes = try await liveFactory.makeLanes(
-                sessionDirectory: sessionDirectory, startAtEnd: startAtEnd, glossary: glossary)
+                sessionDirectory: sessionDirectory, startAtEnd: startAtEnd, glossary: terms)
         } catch {
             await fail(.startRecording, "failed to start live transcription: \(error)")
             await writeDesiredStopped()
             return nil
         }
-        pending[prefix] = PendingLive(lanes: lanes, glossary: glossary, restored: restored, resuming: resuming)
+        pending[prefix] = PendingLive(lanes: lanes, glossary: terms, restored: restored, resuming: resuming)
         currentPrefix = prefix
         recording = true
         lastPrefix = prefix
@@ -348,8 +348,17 @@ actor ServeSession {
         if polled.stopRewritten {
             await recovered(.desiredState)
         }
-        for event in polled.events {
-            await control.send(event)
+        if let log = polled.log {
+            await control.send(.log(log))
+        }
+        if polled.statusChanged {
+            await control.send(.status(statusEvent()))
+        }
+        if polled.inputReset {
+            await control.send(.inputReset)
+        }
+        for notice in polled.notices {
+            await control.send(.error(notice))
         }
     }
 

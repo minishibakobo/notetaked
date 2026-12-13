@@ -36,14 +36,28 @@ private final class FakeSink: ServeEventSink, @unchecked Sendable {
     let timeline: Timeline
     private let lock = NSLock()
     private var stored: [Event] = []
+    private var held: (labelPrefix: String, gate: Gate)?
 
     init(timeline: Timeline) { self.timeline = timeline }
 
     var events: [Event] { lock.withLock { stored } }
 
+    /// 以後、`labelPrefix`で始まるeventは、記録した後に返らず、返す返さないを返した`Gate`が決める。
+    /// 送りの`await`の途中で別のコマンドを割り込ませるために使う
+    func hold(labelPrefix: String) -> Gate {
+        let gate = Gate(open: false)
+        lock.withLock { held = (labelPrefix, gate) }
+        return gate
+    }
+
     func send(_ event: Event) async {
-        lock.withLock { stored.append(event) }
-        timeline.add(Self.label(event))
+        let label = Self.label(event)
+        let gate = lock.withLock {
+            stored.append(event)
+            return held.flatMap { label.hasPrefix($0.labelPrefix) ? $0.gate : nil }
+        }
+        timeline.add(label)
+        await gate?.wait()
     }
 
     static func label(_ event: Event) -> String {
@@ -82,6 +96,7 @@ private final class FakeFiles: CaptureStateFiles, @unchecked Sendable {
     private var desiredReadFails = false
     private var recordingWritesFail = false
     private var stopWritesFail = false
+    private var actualReadFails = false
     private var infoDirectories: Set<String> = []
     private var writtenInfoDirectories: [String] = []
 
@@ -91,6 +106,7 @@ private final class FakeFiles: CaptureStateFiles, @unchecked Sendable {
     func failDesiredReads() { lock.withLock { desiredReadFails = true } }
     func setRecordingWritesFail(_ fail: Bool) { lock.withLock { recordingWritesFail = fail } }
     func setStopWritesFail(_ fail: Bool) { lock.withLock { stopWritesFail = fail } }
+    func failActualReads() { lock.withLock { actualReadFails = true } }
     var currentDesired: CaptureDesiredState? { lock.withLock { desired } }
     var writtenSessionInfoDirectories: [String] { lock.withLock { writtenInfoDirectories } }
 
@@ -111,7 +127,10 @@ private final class FakeFiles: CaptureStateFiles, @unchecked Sendable {
         timeline.add("desired:\(state.recording?.prefix ?? "stopped")")
     }
 
-    func readActual() throws -> CaptureActualState? { nil }
+    func readActual() throws -> CaptureActualState? {
+        if lock.withLock({ actualReadFails }) { throw Boom() }
+        return nil
+    }
 
     func writeSessionInfo(_ info: CaptureSessionInfo, sessionDirectory: URL) throws {
         lock.withLock {
@@ -829,5 +848,28 @@ private final class Flag: @unchecked Sendable {
 
     #expect(rig.sink.errorMessages == [ServeMessage.alreadyRecording])
     #expect(rig.live.startAtEndRequests == [false])
+}
+
+// MARK: - 8. 実状態の読みの途中に停止が割り込む時
+
+@Test func pollingStatusIsBuiltWhenSentSoAStopInTheMiddleDoesNotLeaveARecordingStatusLast() async throws {
+    let rig = Rig()
+    defer { rig.cleanUp() }
+    let p0 = prefix(0)
+    await rig.session.handle(.start)
+    await waitFor("begin:\(p0)", in: rig.timeline)
+    // 実状態を読めない失敗のlogを送る`await`の間に、停止を割り込ませる
+    rig.files.failActualReads()
+    let gate = rig.sink.hold(labelPrefix: "log:実状態を読めません")
+    let polling = Task { await rig.session.pollCaptureActualOnce() }
+    await waitUntil { rig.timeline.containsEntry(withPrefix: "log:実状態を読めません") }
+
+    await rig.session.handle(.stop)
+    #expect(rig.timeline.contains("status:stopped"))
+    await gate.open()
+    await polling.value
+
+    let lastStatus = rig.timeline.all.last { $0.hasPrefix("status:") }
+    #expect(lastStatus == "status:stopped", "停止の後に、収録中の古いstatusを送ってはいけない")
 }
 #endif
