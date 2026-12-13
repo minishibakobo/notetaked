@@ -26,13 +26,12 @@ protocol ServeSupervisorDelegate: AnyObject {
 }
 
 /// `notetaked serve`（と、そのcapture-daemon）の起動・再起動・見張り。
-/// 起動の要否の判定表は`ServeLaunchDecision`、再起動の間隔は`ServeRestartPolicy`（どちらもCore）に任せ、
-/// ここは判定の結果を実行して、Processと予約の`Task`を持つ
+/// 起動の要否の判定表は`ServeLaunchDecision`、再起動の間隔は`ServeRestartPolicy`、終了時の判断は`ServeExitPolicy`
+/// （いずれもCore）に任せ、ここは判定の結果を実行して、Processと予約の`Task`を持つ。
+/// 見張りは`ServeHealthWatch`、孤児の掃除は`OrphanServeReaper`
 @MainActor
 @Observable
 final class ServeSupervisor {
-    private static let wakeGrace: TimeInterval = 30
-
     @ObservationIgnored weak var delegate: (any ServeSupervisorDelegate)?
 
     private(set) var daemonRunning = false
@@ -46,11 +45,7 @@ final class ServeSupervisor {
     /// 正常な待ち時間をハング誤検知しないため）。
     private var daemonStartedAt: Date?
     private let captureSupervisor: CaptureDaemonSupervisor?
-    private var heartbeatMonitorTask: Task<Void, Never>?
-    /// Macがスリープから戻った時刻。戻った直後は、serveとcapture-daemonが心拍を書き直す前で古く見えるため、
-    /// `wakeGrace`の間はハングの判定をしない
-    private var lastWakeAt: Date?
-    private var wakeObserver: (any NSObjectProtocol)?
+    private var healthWatch: ServeHealthWatch?
     private var launchedArguments: [String]?
     /// serveが続けて短命に終わった回数。`ServeRestartPolicy`が再起動の待ち時間の伸ばし方を決める
     private var consecutiveServeFailures = 0
@@ -71,19 +66,13 @@ final class ServeSupervisor {
         } else {
             captureSupervisor = nil
         }
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.lastWakeAt = Date()
-            }
-        }
-        heartbeatMonitorTask = Task { @MainActor [weak self] in
-            while let self, !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                await self.checkHealth()
-            }
-        }
+        healthWatch = ServeHealthWatch(
+            captureSupervisor: captureSupervisor,
+            hooks: ServeHealthWatch.Hooks(
+                snapshot: { [weak self] in self?.healthSnapshot() ?? .idle },
+                onTick: { [weak self] in self?.delegate?.serveWantsLoginItemCheck() },
+                onSafetyNetRestart: { [weak self] in self?.scheduleRestart() },
+                onHung: { [weak self] in await self?.recoverFromHang() }))
     }
 
     /// 起動中のserveへコマンドを送る。serveが居なければ送らずfalse
@@ -96,32 +85,23 @@ final class ServeSupervisor {
 
     // MARK: - 見張り
 
-    private func checkHealth() async {
-        guard !isShuttingDown else { return }
-        delegate?.serveWantsLoginItemCheck()
-        if let lastWakeAt, Date().timeIntervalSince(lastWakeAt) < Self.wakeGrace {
-            return
-        }
-        // 再起動の予約が途切れてserveが戻らないままになるのを防ぐ最後の網
-        if !daemonRunning, !restartInFlight, restartScheduledTask == nil, delegate?.serveArguments != nil {
-            scheduleRestart()
-        }
-        if let captureSupervisor, !captureSupervisor.isHealthy {
-            await captureSupervisor.gracefulRestart()
-        }
-        if Heartbeat.currentStatus(of: CaptureStatePaths.processHeartbeatURL, threshold: 15) == .stale,
-           daemonRunning,
-           Date().timeIntervalSince(daemonStartedAt ?? .distantPast) >= 30 {
-            delegate?.serveReportsError("serveが応答しないため、止めて起動し直します")
-            await client?.forceKill()
-            // forceKill()で止めた後も、handleExit()のprocess.terminationHandler経由の
-            // 到達を待たずここで確実にリセットする（ensureDaemon()の早期returnガードが
-            // daemonRunning==trueのままだと再起動をブロックし続けるため）。
-            client = nil
-            daemonRunning = false
-            recordServeFailure()
-            scheduleRestart()
-        }
+    private func healthSnapshot() -> ServeHealthWatch.Snapshot {
+        ServeHealthWatch.Snapshot(
+            isShuttingDown: isShuttingDown, daemonRunning: daemonRunning, restartInFlight: restartInFlight,
+            restartScheduled: restartScheduledTask != nil, hasServeArguments: delegate?.serveArguments != nil,
+            startedAt: daemonStartedAt)
+    }
+
+    private func recoverFromHang() async {
+        delegate?.serveReportsError("serveが応答しないため、止めて起動し直します")
+        await client?.forceKill()
+        // forceKill()で止めた後も、handleExit()のprocess.terminationHandler経由の
+        // 到達を待たずここで確実にリセットする（ensureDaemon()の早期returnガードが
+        // daemonRunning==trueのままだと再起動をブロックし続けるため）。
+        client = nil
+        daemonRunning = false
+        recordServeFailure()
+        scheduleRestart()
     }
 
     // MARK: - 起動・再起動
@@ -206,8 +186,8 @@ final class ServeSupervisor {
         } catch {
             delegate?.serveReportsError("daemonの起動に失敗しました: \(error.localizedDescription)")
             daemonRunning = false
-            // 起動できなかった場合も待ち時間を伸ばす（生存秒は無いので数え上げるだけ）
-            consecutiveServeFailures += 1
+            // 起動できなかった場合も待ち時間を伸ばす
+            consecutiveServeFailures = ServeExitPolicy.consecutiveFailuresAfterLaunchError(previous: consecutiveServeFailures)
         }
     }
 
@@ -226,12 +206,12 @@ final class ServeSupervisor {
         guard exitedClient === client else { return }
         client = nil
         daemonRunning = false
-        let exitText = reason == .uncaughtSignal ? "signal \(code)" : "code \(code)"
-        lastServeExit = exitText
+        let verdict = ServeExitPolicy.verdict(code: code, terminatedBySignal: reason == .uncaughtSignal)
+        lastServeExit = verdict.exitText
         recordServeFailure()
         delegate?.serveDidStop()
-        if code != 0 || reason == .uncaughtSignal {
-            delegate?.serveReportsError("daemonが予期せず終了しました (\(exitText))")
+        if verdict.reportsError {
+            delegate?.serveReportsError("daemonが予期せず終了しました (\(verdict.exitText))")
         }
         scheduleRestart()
     }
@@ -253,46 +233,16 @@ final class ServeSupervisor {
                 self.daemonRunning = false
                 await oldClient.forceKill()
             }
-            self.killOrphanServes()
+            OrphanServeReaper.reap(ownClientPid: self.client?.processIdentifier)
             self.delegate?.serveDidStop()
             self.ensureDaemon()
         }
     }
 
-    /// このappのbundle内`notetaked serve`のうち、自分のclientでないもの（前のapp instanceが残した孤児やゾンビ）を`SIGKILL`する。
-    /// pgrepが該当なし（終了コード1）を返すのは正常
-    private func killOrphanServes() {
-        guard let executable = Bundle.main.notetakedExecutableURL else { return }
-        let pgrep = Process()
-        pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        pgrep.arguments = ["-f", "\(executable.path) serve"]
-        let pipe = Pipe()
-        pgrep.standardOutput = pipe
-        pgrep.standardError = FileHandle.nullDevice
-        do {
-            try pgrep.run()
-        } catch {
-            ServeLog.write("孤児serveの検索に失敗 (\(error.localizedDescription))")
-            return
-        }
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        pgrep.waitUntilExit()
-        let ownPid = client?.processIdentifier
-        let pids = (String(data: output, encoding: .utf8) ?? "")
-            .split(separator: "\n")
-            .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
-            .filter { $0 != ownPid && $0 != getpid() }
-        for pid in pids {
-            ServeLog.write("孤児serveをSIGKILL (pid \(pid))")
-            kill(pid, SIGKILL)
-        }
-    }
-
     /// serveの生存秒から連続失敗回数を更新する。長く動いていたなら起動できていたとみなして数え直す
     private func recordServeFailure() {
-        let ranForSeconds = Int(Date().timeIntervalSince(daemonStartedAt ?? Date()))
-        consecutiveServeFailures = ServeRestartPolicy.consecutiveFailures(
-            previous: consecutiveServeFailures, ranForSeconds: ranForSeconds)
+        consecutiveServeFailures = ServeExitPolicy.consecutiveFailures(
+            previous: consecutiveServeFailures, startedAt: daemonStartedAt, now: Date())
     }
 
     /// 回数で諦めず、連続失敗が続くほど待ち時間を伸ばして再起動を予約し続ける。
@@ -323,7 +273,7 @@ final class ServeSupervisor {
     /// こうしないと、旧daemonがまだforce-terminateされる前にアプリが終了し、孤児daemonが残る。
     func shutdown() async {
         isShuttingDown = true
-        heartbeatMonitorTask?.cancel()
+        healthWatch?.stop()
         restartScheduledTask?.cancel()
         restartScheduledTask = nil
         restartScheduledInSeconds = nil
