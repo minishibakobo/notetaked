@@ -270,7 +270,7 @@ final class MobileModel {
         case .volatile(let source, let text):
             display.setVolatile(text, source: source, prefix: prefix)
         case .utterance(let utterance):
-            if display.apply(utterance) == .added {
+            if display.apply(utterance).outcome == .added {
                 lastTextAtMS = Date().epochMS
             }
         case .log(let message):

@@ -5,7 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let appModel = AppModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        appModel.checkLoginItem(register: true)
+        appModel.errors.checkLoginItem(register: true)
         appModel.ensureDaemon()
     }
 

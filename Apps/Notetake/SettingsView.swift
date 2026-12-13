@@ -55,7 +55,7 @@ struct SettingsView: View {
                     Button("保存") { commitGlossary() }
                         .disabled(glossaryDraft == glossarySaved)
                 }
-                if let error = appModel.glossaryError {
+                if let error = appModel.glossary.error {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.red)
@@ -65,7 +65,7 @@ struct SettingsView: View {
         .onAppear {
             ownerNameDraft = appModel.ownerName
             rotationIntervalDraft = Self.formatHours(appModel.rotationIntervalHours)
-            glossarySaved = appModel.glossaryText()
+            glossarySaved = appModel.glossary.text()
             glossaryDraft = glossarySaved
         }
         .onChange(of: ownerNameFieldFocused) { wasFocused, isFocused in
@@ -89,9 +89,9 @@ struct SettingsView: View {
 
     private func commitGlossary() {
         guard glossaryDraft != glossarySaved else { return }
-        appModel.saveGlossary(lines: glossaryDraft)
+        appModel.glossary.save(lines: glossaryDraft)
         // 保存に失敗した時は下書きを残し、保存済みの内容と食い違ったままにして保存ボタンを生かす
-        if appModel.glossaryError == nil {
+        if appModel.glossary.error == nil {
             glossarySaved = glossaryDraft
         }
     }

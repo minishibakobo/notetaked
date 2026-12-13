@@ -23,7 +23,7 @@ struct StatusArea: View {
     private func content(nowMS: Int64) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             let banners = AppErrorRules.banners(
-                serve: appModel.serveIndicator, entries: appModel.errorBook.active(nowMS: nowMS))
+                serve: appModel.serveIndicator, entries: appModel.errors.book.active(nowMS: nowMS))
             if let serve = banners.serve {
                 ServeBannerRow(banner: serve)
             }
@@ -35,19 +35,19 @@ struct StatusArea: View {
             }
             SourceLevelRow(
                 label: "mic",
-                history: appModel.micHistory,
-                message: appModel.indicator(for: .mic, nowMS: nowMS),
-                lastTextAtMS: appModel.lastTextAtMS(for: .mic),
-                idleNote: appModel.isRecording ? nil : appModel.micLevelMonitor.unavailableReason,
+                history: appModel.indicator.micHistory(isRecording: appModel.isRecording),
+                message: appModel.sourceIndicator(for: .mic, nowMS: nowMS),
+                lastTextAtMS: appModel.display.lastTextAtMS(for: .mic),
+                idleNote: appModel.isRecording ? nil : appModel.indicator.micLevelMonitor.unavailableReason,
                 isRecording: appModel.isRecording,
                 nowMS: nowMS,
                 windowMS: Self.graphWindowMS)
             if appModel.isRecording {
                 SourceLevelRow(
                     label: "system",
-                    history: appModel.systemHistory,
-                    message: appModel.indicator(for: .system, nowMS: nowMS),
-                    lastTextAtMS: appModel.lastTextAtMS(for: .system),
+                    history: appModel.indicator.systemHistory(isRecording: appModel.isRecording),
+                    message: appModel.sourceIndicator(for: .system, nowMS: nowMS),
+                    lastTextAtMS: appModel.display.lastTextAtMS(for: .system),
                     idleNote: nil,
                     isRecording: true,
                     nowMS: nowMS,
@@ -55,7 +55,7 @@ struct StatusArea: View {
             } else {
                 SystemStoppedRow()
             }
-            FooterRow(statusText: statusText, clamshellClosed: appModel.clamshellClosed)
+            FooterRow(statusText: statusText, clamshellClosed: appModel.indicator.clamshellClosed)
         }
         .font(.callout)
         .padding(.horizontal)

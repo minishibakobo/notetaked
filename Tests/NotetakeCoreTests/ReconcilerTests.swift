@@ -386,10 +386,10 @@ private func prefixedUtterance(_ prefix: String?, id: UUID = UUID(), text: Strin
     let id = UUID()
     var display = LiveDisplay()
     display.begin(prefix: "p1")
-    #expect(display.apply(prefixedUtterance("p1", id: id, text: "L1")) == .added)
+    #expect(display.apply(prefixedUtterance("p1", id: id, text: "L1")).outcome == .added)
 
     // 停止の後も、表示が直前の収録のままなら、遅れて届いたL2は上書きする
-    #expect(display.apply(prefixedUtterance("p1", id: id, text: "L2")) == .replaced)
+    #expect(display.apply(prefixedUtterance("p1", id: id, text: "L2")).outcome == .replaced)
     #expect(display.utterances.map(\.text) == ["L2"])
 }
 
@@ -401,7 +401,7 @@ private func prefixedUtterance(_ prefix: String?, id: UUID = UUID(), text: Strin
     display.begin(prefix: "p2")
     display.setVolatile("暫定", source: .mic, prefix: "p2")
 
-    #expect(display.apply(prefixedUtterance("p1", id: old, text: "L2")) == .rejected)
+    #expect(display.apply(prefixedUtterance("p1", id: old, text: "L2")).outcome == .rejected)
     display.setVolatile("古い暫定", source: .mic, prefix: "p1")
 
     #expect(display.utterances.isEmpty)
@@ -415,8 +415,8 @@ private func prefixedUtterance(_ prefix: String?, id: UUID = UUID(), text: Strin
     display.apply(prefixedUtterance("p1", id: first, text: "L1"))
     display.setVolatile("次の暫定", source: .mic, prefix: "p1")
 
-    #expect(display.apply(prefixedUtterance("p1", id: first, text: "L2")) == .replaced)
+    #expect(display.apply(prefixedUtterance("p1", id: first, text: "L2")).outcome == .replaced)
     #expect(display.volatile[.mic] == "次の暫定")
-    #expect(display.apply(prefixedUtterance("p1", text: "次")) == .added)
+    #expect(display.apply(prefixedUtterance("p1", text: "次")).outcome == .added)
     #expect(display.volatile[.mic] == nil)
 }
