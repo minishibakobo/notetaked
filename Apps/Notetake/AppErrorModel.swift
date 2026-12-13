@@ -7,7 +7,7 @@ import ServiceManagement
 /// `set` / `resolve`するだけにする。メニューバーのアイコンはパネルが閉じていても戻るので、予約はappが持つ
 @MainActor
 @Observable
-final class AppErrorState {
+final class AppErrorModel {
     /// 変わるたびに期限切れの予約を張り直す
     private(set) var book = ErrorBook() {
         didSet {

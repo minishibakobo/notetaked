@@ -3,27 +3,13 @@ import Foundation
 import NotetakeCore
 import NotetakeEngine
 
-/// serveの制御（コマンド、収録の開始・停止・区切り・終了の順序、確定の順番待ちへの受け渡し、エラーのkey）を持ち、
-/// stdinのコマンドと収録の出来事が競合しないよう1つのactorへ直列化する。
+/// serveの制御（コマンド、収録の開始・停止・区切り・終了の順序、確定の順番待ちへの受け渡し）と、
+/// 各操作の結果をどのエラーのkeyで伝え（`fail`）・回復として解消するか（`recovered`）の送りを持ち、
+/// stdinのコマンドと収録の出来事が競合しないよう1つのactorへ直列化する。keyの対応と解消の判断そのものは`ServeErrorReporter`。
 /// capture-daemonとの状態ファイルは`CaptureStateLink`、確定済みの収録へのコマンドは`FinalizedRecordingCommands`、
 /// 収録ごとのライブ処理（文字起こし、発話の保存、合成）は、収録ごとに作る`LiveRecordingSession`が持つ
 @available(macOS 26, iOS 26, *)
 actor ServeSession {
-    enum SourceOption: String {
-        case mic, system, both
-
-        var sources: [(source: Source, owner: (_ configuredOwner: String) -> String)] {
-            switch self {
-            case .mic:
-                return [(.mic, { $0 })]
-            case .system:
-                return [(.system, { _ in OwnerLabel.remote })]
-            case .both:
-                return [(.mic, { $0 }), (.system, { _ in OwnerLabel.remote })]
-            }
-        }
-    }
-
     /// 収録中の、ライブ処理と、その出来事をserveの出力へ渡す受け取り
     private struct LiveRun {
         let session: any ServeLiveRecording
@@ -40,7 +26,8 @@ actor ServeSession {
     }
 
     private let outputDirectory: URL
-    private let sourceOption: SourceOption
+    /// 取り込むsourceの指定。laneの作成（`liveFactory`）・状態ファイル（`link`）・エラーの解消は、すべてこの1つから導く
+    private let sourceOption: ServeSourceOption
     private let control: any ServeEventSink
     private let device: DeviceIdentity
     /// 合成へ渡す用語集。収録の始めに引く（過去の話者の名前を、次の収録から反映するため）
@@ -75,7 +62,7 @@ actor ServeSession {
     private var errors = ServeErrorReporter()
 
     init(
-        outputDirectory: URL, owner: String, sourceOption: SourceOption,
+        outputDirectory: URL, owner: String, sourceOption: ServeSourceOption,
         control: any ServeEventSink, device: DeviceIdentity, archive: SessionArchive, finalizer: FinalizeQueue,
         inputDeviceUID: String? = nil, glossary: @escaping @Sendable () -> Glossary = { Glossary() },
         files: any CaptureStateFiles, liveFactory: any ServeLiveFactory, now: @escaping @Sendable () -> Date = { Date() },
@@ -192,16 +179,7 @@ actor ServeSession {
     /// `keepingCapture`は区切りの時だけtrue。取り込みの状態と入力機器を引き継ぎ、表示が途切れないようにする。
     /// 失敗したら、伝えて望む状態を停止へ戻し、nilを返す
     private func startNewRecording(keepingCapture: Bool) async -> String? {
-        var date = now()
-        // 直前のprefixとの一致だけを見ると、ずらした時刻から実際の時刻へ戻った時（同じ秒の3回目）に、2つ前のprefixを再び使う。
-        // 先の収録の`timed.jsonl`と生音声ディレクトリへ重なるので、直前のprefixの時刻より前には戻さない
-        if let lastPrefix, let last = SessionStore.date(fromPrefix: lastPrefix, timeZone: .current), date <= last {
-            date = last
-        }
-        while SessionStore.prefix(for: date, timeZone: .current) == lastPrefix {
-            date.addTimeInterval(1)
-        }
-        let prefix = SessionStore.prefix(for: date, timeZone: .current)
+        let prefix = RecordingPrefixAllocator.next(now: now(), after: lastPrefix, timeZone: .current)
         let sessionDirectory = CaptureSessionPaths.sessionDirectory(prefix: prefix)
         do {
             try link.writeRecording(prefix: prefix, sessionDirectory: sessionDirectory)
@@ -228,7 +206,7 @@ actor ServeSession {
         let lanes: any ServeLiveLanes
         do {
             lanes = try await liveFactory.makeLanes(
-                sessionDirectory: sessionDirectory, startAtEnd: startAtEnd, glossary: terms)
+                sourceOption: sourceOption, sessionDirectory: sessionDirectory, startAtEnd: startAtEnd, glossary: terms)
         } catch {
             await fail(.startRecording, "failed to start live transcription: \(error)")
             await writeDesiredStopped()

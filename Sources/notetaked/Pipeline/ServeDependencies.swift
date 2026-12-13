@@ -31,10 +31,29 @@ protocol ServeLiveRecording: Sendable {
 
 extension LiveRecordingSession: ServeLiveRecording {}
 
+/// 取り込むsourceの指定（`serve --source`）。`ServeSession`だけが持ち、laneの作成へは`makeLanes`の引数で渡す。
+/// laneと、望む状態・statusのsourcesが別の値から作られて食い違わないようにする
+enum ServeSourceOption: String {
+    case mic, system, both
+
+    var sources: [(source: Source, owner: (_ configuredOwner: String) -> String)] {
+        switch self {
+        case .mic:
+            return [(.mic, { $0 })]
+        case .system:
+            return [(.system, { _ in OwnerLabel.remote })]
+        case .both:
+            return [(.mic, { $0 }), (.system, { _ in OwnerLabel.remote })]
+        }
+    }
+}
+
 /// 収録ごとのライブ処理の作成。laneの作成の失敗は`prepareRecording`（`.status`の前）、
 /// セッションの作成・復元・開始の失敗は`beginLive`（`.status`の後）に出るので、作成は2段に分けてある
 protocol ServeLiveFactory: Sendable {
-    func makeLanes(sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary) async throws -> any ServeLiveLanes
+    func makeLanes(
+        sourceOption: ServeSourceOption, sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary
+    ) async throws -> any ServeLiveLanes
 }
 
 /// 作ったlane。前の収録を閉じ終えた後に、`makeSession`でライブ処理にする
@@ -73,7 +92,6 @@ struct DiskCaptureStateFiles: CaptureStateFiles {
 struct SystemServeLiveFactory: ServeLiveFactory {
     let outputDirectory: URL
     let owner: String
-    let sourceOption: ServeSession.SourceOption
     let locale: Locale
     let device: DeviceIdentity
     let archive: SessionArchive
@@ -86,7 +104,9 @@ struct SystemServeLiveFactory: ServeLiveFactory {
     /// 収録を閉じる時に、残った合成を待つ上限。応答しないmodelで、停止や区切りが長引かないようにする
     var drainTimeout: Duration = .seconds(5)
 
-    func makeLanes(sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary) async throws -> any ServeLiveLanes {
+    func makeLanes(
+        sourceOption: ServeSourceOption, sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary
+    ) async throws -> any ServeLiveLanes {
         var lanes: [SourceLane] = []
         for (source, ownerFor) in sourceOption.sources {
             let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: mode)

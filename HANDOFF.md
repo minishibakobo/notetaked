@@ -29,10 +29,10 @@
 - **合成**: `FusionService`（端末ごとに1つ。modelの提供・`FusionGate`・ライブの待ち行列を持つ入口。Macはserveの寿命で1つ、iPhoneはapp全体で1つ）。`Engine/Fusion`。作りすぎ検査などの規則は`Core/Fusion`
 - **収録後の確定**: 一段目の取り込みは`FirstStageCommit`、二段目は`StageTwoRunner`、手順は`StandaloneFinalizer`（`Engine/Finalize`）。順番待ち・再試行・失敗の数え方の規則は`Core/Finalize`の`FinalizeJobQueue`・`FinalizeFailurePolicy`・`FinalizeOutcomePolicy`・`RefinalizeMarker`・`RawAudioPruner`で、MacとiPhoneが同じものを通る。確定の再試行・諦めの表示は`FinalizeOutcomePolicy.retrying` / `.gaveUp`が組み、MacとiPhoneで同じ
 - **Mac**:
-  - `notetaked`（`Sources/notetaked/Pipeline`）: `ServeSession`（serveの制御。収録の開始・停止・区切り・resumeの順序だけを持つ）。順序の外の仕事は持ち物の型へ分けた。`CaptureStateLink`（capture-daemonへの望む状態の書き直しと実状態の監視）、`FinalizedRecordingCommands`（確定済みの収録への話者の編集・確定し直し）。外との口は`ServeDependencies`（`ServeEventSink`・`CaptureStateFiles`・`ServeLiveRecording`・`ServeLiveFactory` / `ServeLiveLanes`のprotocol）に出し、テストでは偽物へ差し替える
+  - `notetaked`（`Sources/notetaked/Pipeline`）: `ServeSession`（serveの制御。収録の開始・停止・区切り・resumeの順序と、各操作の結果をどのエラーのkeyで伝え・解消するか（`fail`・`recovered`）の送りを持つ）。順序の外の仕事は持ち物の型へ分けた。`CaptureStateLink`（capture-daemonへの望む状態の書き直しと実状態の監視）、`FinalizedRecordingCommands`（確定済みの収録への話者の編集・確定し直し）。外との口は`ServeDependencies`（`ServeEventSink`・`CaptureStateFiles`・`ServeLiveRecording`・`ServeLiveFactory` / `ServeLiveLanes`のprotocolと、取り込むsourceの指定`ServeSourceOption`。sourceは`ServeSession`だけが持ち、laneの作成へは引数で渡す）に出し、テストでは偽物へ差し替える
   - `FinalizeQueue`（確定の子processの管理。`Sources/notetaked/Finalize`）
-  - Mac app（`Apps/Notetake`）: `ServeSupervisor`（appがserveを起動・再起動する）、`ServeHealthWatch`（心拍とcapture-daemonの見張り）、`OrphanServeReaper`（孤児serveの`SIGKILL`）。`AppModel`は束ね役で、エラーは`AppErrorState`、ライブインジケーターの実データは`LiveIndicatorModel`、ライブ表示は`LiveDisplayModel`、用語集は`GlossaryState`が持つ
-  - Core: serveの監督の判断は`ServeExitPolicy`（終了時・孤児の選別）・`ServeHealthPolicy`（スリープ復帰の猶予・ハング）・`ServeRestartPolicy`（再起動の間隔）。`LiveDisplay.apply`は`Applied`（結果と、変わった部分`Changes`）を返し、`LiveDisplayModel`は変わった方にだけ代入する
+  - Mac app（`Apps/Notetake`）: `ServeSupervisor`（appがserveを起動・再起動する）、`ServeHealthWatch`（心拍とcapture-daemonの見張り）、`OrphanServeReaper`（孤児serveの`SIGKILL`）。`AppModel`は束ね役で、エラーは`AppErrorModel`、ライブインジケーターの実データは`LiveIndicatorModel`、ライブ表示は`LiveDisplayModel`、用語集は`GlossaryModel`、直前の収録の整形（対象のprefixと実行中の旗）は`PolishModel`が持つ
+  - Core: serveの監督の判断は`ServeExitPolicy`（終了時・孤児の選別）・`ServeHealthPolicy`（スリープ復帰の猶予・ハング）・`ServeRestartPolicy`（再起動の間隔）。新しい収録のprefixの割り当て（直前より戻さない・同じ秒は1秒ずらす）は`RecordingPrefixAllocator`。`LiveDisplay.apply`は`Applied`（結果と、変わった部分`Changes`）を返し、`LiveDisplayModel`は変わった方にだけ代入する
 - **iPhone**: `MobileModel`が束ね役。確定は`MobileFinalizer`、Watchの受け取りは`WatchRelayCoordinator`・`WatchWakeTaskController`・`WatchListeningController`、整形は`MobilePolisher`（すべて`Apps/NotetakeMobile`）。表示の組み立て（`LiveDisplay`）はMacと共通で`Core/Reconcile`
 - **Watch**: `WatchRecorder`（録音と小片の切り出し）・`WatchChunkTransferQueue`（`WCSession`への転送。転送の規則は`Core/Watch`の`ChunkTransferLedger`）・`WatchWakeSender`（iPhoneを起こす合図）・`ChunkWriter`（`Apps/NotetakeWatch`）
 
@@ -151,7 +151,7 @@
   - 区切りの後、新しい収録のライブ表示の始まりが、旧収録の`finish`（最大約5秒）を待つ。音声は先頭から読むので欠けない。遅れの大きさは実機で見る
   - 閉じる時の待ちは、停止の始めから合計5秒。laneの出し切り（最後の発話の確定）は切らず、残りの時間で合成を待つ。出し切りが長いと最後の発話がL1のまま閉じやすくなる（L3の二段目が合成し直す）。出し切りにかかる時間は実機で見る（iPhoneも同じ）
   - `ServeSession`の順序（停止・区切り・再開・終了・開始の失敗・望む停止の再試行・確定し直しの拒否）は、偽の部品を差し込んだ`ServeSessionOrderTests`で固めた。実機（実daemon・実Speech）では動かしていない。順序の部品（`SerialWork`・`ServeLiveBridge`・`ServeResume`）にも別にテストがある
-  - 同じ秒の中での開始→区切り→区切りで、3つ目のprefixが1つ目と重なる不具合を、この順序のテストが見つけて直した（直前のprefixより前へ戻さない）。実機の収録では確かめていない
+  - 同じ秒の中での開始→区切り→区切りで、3つ目のprefixが1つ目と重なる不具合を、この順序のテストが見つけて直した（直前のprefixより前へ戻さない。この割り当ては`RecordingPrefixAllocator`へ出して単体のテストもある）。実機の収録では確かめていない
   - Mac appで、L0（暫定）の更新が発話一覧を代入し直さなくなった（`LiveDisplayModel`）。SwiftUIの描き直しが実際に減ったかは実機で未確認
   - serveの監督の判断（再起動・失敗の数え方・孤児の選別・スリープ復帰の猶予）は、Coreの単体テストで固めた。実機では未確認。「意図した停止」の判定（`DaemonClient`の同一性）はapp側に残り、テストが無い
 - **iPhone**（`docs/ios-watch.md`に詳細）:
@@ -206,7 +206,7 @@
   - 置き換えたserveのeventはエラー以外も捨てる（`AppModel`が`eventClient === client`でないeventを捨てる）
   - 手動の確定し直しの失敗は、確定済みの収録なら`gaveUp`として数えられないため、serveの再起動で消える
   - 1秒以内に別の通知が2件出ると先の1件を失う（`notice`はsourceごとに1件で、実状態は1秒ごとにしか書かない）
-  - テストで固定していない: `AppModel`・`AppErrorState`の呼び出し箇所（どの操作として報告するか、回復・停止での解消・通知の送出）、整形とログイン項目の回復、`ServeSupervisor`の「意図した停止」の判定。目視のreviewのみ（serveの順序と監督の判断はテスト済み）
+  - テストで固定していない: `AppModel`・`AppErrorModel`の呼び出し箇所（どの操作として報告するか、回復・停止での解消・通知の送出）、`ServeSession`のエラーのkeyの選びと回復・解消の送り（順序は`ServeSessionOrderTests`で固めたが、`error`の`key`と`resolved`は比べていない。`ServeErrorReporter`は単体のテストのみ）、整形とログイン項目の回復、`ServeSupervisor`の「意図した停止」の判定。目視のreviewのみ（監督の判断はテスト済み）
 - ライブインジケーターのdeferredのminor（使っていて困ったら直す）:
   - 停止中のモニター（`MicLevelMonitor`）は「使える入力なし」になると、同じ固定先では`start`が何もしない。蓋を開けても開き直さず、起動に失敗しても同じ機器では再試行しない
   - `startRecording`の`isStartPending`の安全網は10秒。収録の開始が10秒を超えると解除され、モニターとdaemonがマイクを取り合いうる

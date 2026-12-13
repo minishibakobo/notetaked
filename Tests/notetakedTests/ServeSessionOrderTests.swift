@@ -225,6 +225,7 @@ private final class FakeLiveFactory: ServeLiveFactory, @unchecked Sendable {
     private var stopFailures: [String: LiveFailure] = [:]
     private var firstEvents: [LiveRecordingEvent] = []
     private var requests: [Bool] = []
+    private var sourceOptions: [ServeSourceOption] = []
     private var made: [String: FakeLiveRecording] = [:]
     private var lanesGate: Gate?
 
@@ -244,11 +245,17 @@ private final class FakeLiveFactory: ServeLiveFactory, @unchecked Sendable {
     /// `makeLanes`に渡された`startAtEnd`を、呼ばれた順に
     var startAtEndRequests: [Bool] { lock.withLock { requests } }
 
+    /// `makeLanes`に渡された`sourceOption`を、呼ばれた順に
+    var sourceOptionRequests: [ServeSourceOption] { lock.withLock { sourceOptions } }
+
     func session(_ prefix: String) -> FakeLiveRecording? { lock.withLock { made[prefix] } }
 
-    func makeLanes(sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary) async throws -> any ServeLiveLanes {
+    func makeLanes(
+        sourceOption: ServeSourceOption, sessionDirectory: URL, startAtEnd: Bool, glossary: Glossary
+    ) async throws -> any ServeLiveLanes {
         let fail = lock.withLock {
             requests.append(startAtEnd)
+            sourceOptions.append(sourceOption)
             return failLanesValue
         }
         timeline.add("lanes:\(sessionDirectory.lastPathComponent)")
@@ -299,7 +306,7 @@ private struct Rig {
     private let root: URL
 
     /// 時刻は固定する（同じ秒の中の開始と区切りを作るため）
-    init(sourceOption: ServeSession.SourceOption = .mic) {
+    init(sourceOption: ServeSourceOption = .mic) {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("serve-order-\(UUID().uuidString)")
         output = root.appendingPathComponent("out")
         let rawBase = root.appendingPathComponent("raw")
@@ -503,6 +510,39 @@ private func settle() async {
     #expect(!rig.timeline.contains("status:stopped"))
 }
 
+@Test func pollDuringRotateNeverEmitsStoppedStatusOrStopsDesiredState() async throws {
+    let rig = Rig()
+    defer { rig.cleanUp() }
+    let (p0, p1) = (prefix(0), prefix(1))
+    await rig.session.handle(.start)
+    await waitFor("begin:\(p0)", in: rig.timeline)
+
+    // 新しい収録のlaneの作成で`rotate`を止める。ここは`recording = false`にした後・新しい収録へ移る前の窓
+    rig.live.holdLanes()
+    let rotating = Task { await rig.session.handle(.rotate) }
+    await waitFor("lanes:\(p1)", in: rig.timeline)
+    let statusesBefore = rig.timeline.all.filter { $0.hasPrefix("status:") }
+    await rig.session.pollCaptureActualOnce()
+
+    #expect(!rig.timeline.contains("status:stopped"), "区切りの途中で、収録していないstatusを送ってはいけない")
+    #expect(!rig.timeline.containsEntry(withPrefix: "desired:stopped"))
+    #expect(rig.timeline.all.filter { $0.hasPrefix("status:") } == statusesBefore)
+
+    await rig.live.releaseLanes()
+    await rotating.value
+    await waitFor("begin:\(p1)", in: rig.timeline)
+    #expect(rig.files.currentDesired?.recording?.prefix == p1)
+}
+
+@Test func laneCreationReceivesTheSessionsSourceOption() async throws {
+    let rig = Rig(sourceOption: .both)
+    defer { rig.cleanUp() }
+    await rig.session.handle(.start)
+    await waitFor("begin:\(prefix(0))", in: rig.timeline)
+
+    #expect(rig.live.sourceOptionRequests == [.both])
+}
+
 // MARK: - 4. 新しい収録の.statusが最初の出来事より先
 
 @Test func statusPrecedesFirstLiveEventOfNewRecording() async throws {
@@ -510,9 +550,19 @@ private func settle() async {
     defer { rig.cleanUp() }
     rig.live.emitOnBegin([.utterance(utterance("最初の出来事"))])
     let p0 = prefix(0)
-    await rig.session.handle(.start)
-    await waitFor("utterance:最初の出来事", in: rig.timeline)
+    // `.status`の送りを止め、その間にライブ処理が始まらない（始まれば最初の発話が`.status`より先に届き得る）ことを見る
+    let gate = rig.sink.hold(labelPrefix: "status:rec:\(p0)")
+    let starting = Task { await rig.session.handle(.start) }
+    await waitFor("status:rec:\(p0)", in: rig.timeline)
+    await settle()
 
+    #expect(!rig.timeline.contains("begin:\(p0)"), "`.status`を送り終える前に、ライブ処理を始めてはいけない")
+    #expect(!rig.timeline.contains("utterance:最初の出来事"))
+
+    await gate.open()
+    await starting.value
+    await waitFor("utterance:最初の出来事", in: rig.timeline)
+    #expect(rig.timeline.precedes("status:rec:\(p0)", "begin:\(p0)"))
     #expect(rig.timeline.precedes("status:rec:\(p0)", "utterance:最初の出来事"))
 }
 
@@ -850,7 +900,7 @@ private final class Flag: @unchecked Sendable {
     #expect(rig.live.startAtEndRequests == [false])
 }
 
-// MARK: - 8. 実状態の読みの途中に停止が割り込む時
+// MARK: - 実状態の読みの途中に停止が割り込む時
 
 @Test func pollingStatusIsBuiltWhenSentSoAStopInTheMiddleDoesNotLeaveARecordingStatusLast() async throws {
     let rig = Rig()

@@ -4,7 +4,7 @@ import NotetakeCore
 /// 設定の用語集（1行1語）の読み書きと、失敗した理由の表示。収録の状態とは関わらない
 @MainActor
 @Observable
-final class GlossaryState {
+final class GlossaryModel {
     /// 読み書きに失敗した理由。成功すれば消える
     private(set) var error: String?
 

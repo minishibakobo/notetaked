@@ -12,13 +12,15 @@ final class AppModel {
     private let serve = ServeSupervisor()
     private let rotation = RotationScheduler()
     /// エラーの集まりと、その期限切れ・昇格・ログイン項目の確認
-    let errors = AppErrorState()
+    let errors = AppErrorModel()
     /// 音量・蓋・daemonの更新時刻と、それを読む仕組み
     let indicator = LiveIndicatorModel()
     /// 発話の一覧と暫定文。暫定文だけが変わる時は一覧を描き直させない
     let display = LiveDisplayModel()
     /// 設定の用語集の読み書きと、その失敗の表示
-    let glossary = GlossaryState()
+    let glossary = GlossaryModel()
+    /// 直前に完了した収録の整形（対象のprefixと、子processの実行中かどうか）
+    let polish = PolishModel()
 
     var outputDirectory: URL? {
         didSet { settingsStore.save(outputDirectory: outputDirectory) }
@@ -69,11 +71,6 @@ final class AppModel {
     var finalizeStates: [String: FinalizeStateEvent] = [:]
     /// 「収録の話者」windowが一覧を読み直す合図
     var speakersRevision = 0
-    /// 直前に完了した収録（停止、または区切りで置き換えられた収録）のprefix。「整形」の対象。
-    var lastFinishedPrefix: String?
-    /// `notetaked polish`の子processが実行中かどうか。多重起動防止。
-    var isPolishing = false
-
     /// 現在の収録（`prefix`）が開始した時刻。自動区切りの期限計算の起点。
     private var recordingStartedAt: Date?
     /// `.start`を送ってから、daemonが`recording == true`と伝えるまでの間。この間にstatusが届いても
@@ -211,8 +208,8 @@ final class AppModel {
     /// メニューとライブパネルの操作ボタンの有効無効
     var recordingControls: RecordingControls {
         RecordingControls(
-            isRecording: isRecording, hasOutputDirectory: outputDirectory != nil, isPolishing: isPolishing,
-            lastFinishedPrefix: lastFinishedPrefix, finalizeStates: finalizeStates)
+            isRecording: isRecording, hasOutputDirectory: outputDirectory != nil, isPolishing: polish.isPolishing,
+            lastFinishedPrefix: polish.lastFinishedPrefix, finalizeStates: finalizeStates)
     }
 
     func rotateRecording() {
@@ -243,38 +240,10 @@ final class AppModel {
         NSWorkspace.shared.open(outputDirectory)
     }
 
-    /// 直前に完了した収録（`lastFinishedPrefix`）の`timed.jsonl`を`notetaked polish`にかけ、
-    /// `<prefix>.polished.md`を生成する。子processなので多重起動は`isPolishing`で防ぐ。
+    /// 直前に完了した収録の`timed.jsonl`を整形にかけ、`<prefix>.polished.md`を生成する
     func polishLastRecording() {
-        guard recordingControls.canPolish else { return }
-        guard let prefix = lastFinishedPrefix else { return }
-        guard let outputDirectory else { return }
-        guard let executable = Bundle.main.notetakedExecutableURL else {
-            errors.set(key: AppErrorKey.polish, message: "notetakedの実行ファイルが見つかりません")
-            return
-        }
-        do {
-            try PolishProcessRunner.start(
-                executable: executable,
-                timedPath: outputDirectory.appendingPathComponent("\(prefix).timed.jsonl").path
-            ) { [weak self] outcome in
-                guard let self else { return }
-                self.isPolishing = false
-                switch outcome {
-                case .succeeded:
-                    self.lastLog = "整形完了: \(prefix).polished.md"
-                    self.errors.resolve(key: AppErrorKey.polish)
-                case .failed(let status, let stderrTail):
-                    self.errors.set(
-                        key: AppErrorKey.polish, message: "整形に失敗しました (code \(status)): \(stderrTail)")
-                }
-            }
-            isPolishing = true
-            lastLog = "整形中: \(prefix)"
-        } catch {
-            errors.set(
-                key: AppErrorKey.polish, message: "整形の起動に失敗しました: \(error.localizedDescription)")
-        }
+        guard recordingControls.canPolish, let outputDirectory else { return }
+        polish.start(outputDirectory: outputDirectory, errors: errors) { [weak self] in self?.lastLog = $0 }
     }
 
     // MARK: - Auto rotation
@@ -305,7 +274,7 @@ final class AppModel {
         case .status(let status):
             let transition = display.apply(status: status, previousPrefix: prefix)
             if let finished = transition.finishedPrefix {
-                lastFinishedPrefix = finished
+                polish.lastFinishedPrefix = finished
             }
             isRecording = status.recording
             if status.recording {

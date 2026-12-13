@@ -6,7 +6,8 @@ struct SourceLevelRow: View {
     let label: String
     let history: LevelHistory
     let message: IndicatorMessage
-    let lastTextAtMS: Int64?
+    /// 文字からの秒数の表示（収録中だけ）にしか使わないので、値でなく取り出す処理を受け、停止中は発話の一覧を走査させない
+    let lastTextAtMS: () -> Int64?
     let idleNote: String?
     let isRecording: Bool
     let nowMS: Int64
@@ -18,7 +19,7 @@ struct SourceLevelRow: View {
     }
 
     private var sinceText: String {
-        "文字: \(StatusClockText.text(atMS: lastTextAtMS))"
+        "文字: \(StatusClockText.text(atMS: lastTextAtMS()))"
     }
 
     /// 判定の文言が空なら、停止中のモニターが使えない理由を出す

@@ -3,7 +3,8 @@ import NotetakeCore
 
 /// capture-daemonとの状態ファイルのやりとり。望む状態（収録中・停止）を書き、実状態を読んで変化を求め、
 /// 表示のための取り込みの状態を持つ。`ServeSession`の直列の中で使うので、actorにせず値として持たれる。
-/// エラーのkeyと出力の送りは`ServeSession`が持つ。ここは書き・読みの結果を、送るべき失敗の文や`Event`で返すだけにする
+/// エラーのkeyと出力の送りは`ServeSession`が持つ。ここは書き・読みの結果を、失敗の文（`writeStopped`）や
+/// 送るべき知らせの印（`Polled`）で返すだけにし、`Event`は作らない（`.status`は送る直前に`statusEvent(recordingPrefix:)`で作らせる）
 struct CaptureStateLink: Sendable {
     /// 停止の書き直しが成功した時に伝える文。書けなかった時の失敗は書いた時に伝えてある
     static let stopRewrittenLog = "capture desired stateを停止へ書き直しました"

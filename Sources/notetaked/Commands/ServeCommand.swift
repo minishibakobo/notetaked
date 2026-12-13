@@ -49,7 +49,7 @@ struct Serve: AsyncParsableCommand {
         guard control == "stdio" else {
             throw ValidationError("--control must be stdio")
         }
-        guard let sourceOption = ServeSession.SourceOption(rawValue: source) else {
+        guard let sourceOption = ServeSourceOption(rawValue: source) else {
             throw ValidationError("--source must be mic, system, or both")
         }
         try await runServe(sourceOption: sourceOption)
@@ -70,7 +70,7 @@ struct Serve: AsyncParsableCommand {
     }
 
     @available(macOS 26, iOS 26, *)
-    private func runServe(sourceOption: ServeSession.SourceOption) async throws {
+    private func runServe(sourceOption: ServeSourceOption) async throws {
         let outputURL = URL(fileURLWithPath: outputDirectory)
         try FileManager.default.createDirectory(
             at: outputURL, withIntermediateDirectories: true)
@@ -126,7 +126,7 @@ struct Serve: AsyncParsableCommand {
             archive: archive, finalizer: finalizer, inputDeviceUID: inputDeviceUID,
             glossary: glossaryProvider, files: DiskCaptureStateFiles(),
             liveFactory: SystemServeLiveFactory(
-                outputDirectory: outputURL, owner: owner, sourceOption: sourceOption, locale: selectedLocale,
+                outputDirectory: outputURL, owner: owner, locale: selectedLocale,
                 device: device, archive: archive, mode: liveMode, fusion: fusion))
 
         await stdioControl.send(

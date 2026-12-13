@@ -171,7 +171,8 @@ private struct WrappingLayout: Layout {
     }
 }
 
-/// 発話の一覧。`display.utterances`を読むのはこのviewだけにして、暫定文の更新では描き直されないようにする
+/// 発話の一覧。`display.utterances`だけを読み、暫定文（`display.volatile`）は読まないので、暫定文の更新では描き直されない。
+/// 暫定文を読むのは`VolatileList`と`ScrollFollower`で、どちらも何も描かないか暫定文の行だけを描く
 private struct UtteranceList: View {
     let display: LiveDisplayModel
     let timeFormatter: DateFormatter
