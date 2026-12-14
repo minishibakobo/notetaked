@@ -357,3 +357,14 @@ private func span(_ start: Int64, _ end: Int64) -> StageTwoPlan.Span {
             .isEmpty)
     #expect(StageTwoPlan.liveSentences(finals: [span(0, 4_000), span(4_000, 8_000)], lives: oneToOne).isEmpty)
 }
+
+@Test func aShortLiveSentenceInsideARowStillBlocksTheFallbackOfThatRow() {
+    // 確定版A 0〜6秒・B 6〜12秒。長いライブj 1〜12秒がAとBにまたがり、短い200msのライブk（2.0〜2.2秒）がAの中にある
+    let j = StageTwoPlan.LiveRuns(span: span(1_000, 12_000), runs: [run("jA側", 1_000, 6_000), run("jB側", 6_000, 12_000)])
+    let k = StageTwoPlan.LiveRuns(span: span(2_000, 2_200), runs: [run("k", 2_000, 2_200)])
+
+    let slices = StageTwoPlan.liveSlices(
+        finals: [span(0, 6_000), span(6_000, 12_000)], lives: [j, k], eligible: [0, 1], matched: [])
+
+    #expect(slices == [1: "jB側"])
+}

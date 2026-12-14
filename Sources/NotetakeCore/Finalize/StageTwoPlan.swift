@@ -236,7 +236,8 @@ public enum StageTwoPlan {
     ///   どの確定版にも重ならないrun（行と行の隙間）は、最も近い確定版へ入れる。
     ///   切り出した文が空になる行は倒さない。runが無いライブの文は使わない。
     ///   発話全体と同じ範囲のrunがあれば、時刻が頼れないので使わない。
-    ///   行に`neighborOverlapToleranceMS`を超えて重なるライブの文が、このライブの文のほかにもある行は倒さない
+    ///   行に`neighborOverlapToleranceMS`を超えて重なる、または重なりが自分の長さの半分以上のライブの文が、
+    ///   このライブの文のほかにもある行は倒さない
     ///   （その別のライブの文の分が、この行のL3から消えるため）。切れ端のrunが覆う時間が行の長さの半分に満たない行も倒さない
     ///   （ライブがその行の大半を取りこぼした、またはrunの時刻がずれた）
     public static func liveSlices(
@@ -263,8 +264,11 @@ public enum StageTwoPlan {
                     $0 + finals[owner].overlap(with: Span(start: $1.startMS, end: $1.endMS))
                 }
                 // 行に重なるライブの文がこの1つだけで、そのrunが行の半分以上を覆う時だけ倒す
-                let lone = lives.indices.allSatisfy {
-                    $0 == j || finals[owner].overlap(with: lives[$0].span) <= neighborOverlapToleranceMS
+                // 短いライブの文（300ms以下）が行の中に収まる時も数える（重なりがそのライブの文の半分以上）
+                let lone = lives.indices.allSatisfy { other in
+                    guard other != j else { return true }
+                    let overlap = finals[owner].overlap(with: lives[other].span)
+                    return overlap <= neighborOverlapToleranceMS && overlap * 2 < lives[other].span.duration
                 }
                 if !text.isEmpty, lone, covered * 2 >= finals[owner].duration { slices[owner] = text }
             }
