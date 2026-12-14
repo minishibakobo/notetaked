@@ -183,8 +183,14 @@ public enum StageTwoPlan {
     /// どの確定版にも重ならない（行と行の隙間にある）runは、その語がどの行の文でもないので、最も近い確定版へ入れる。
     /// `liveSpan`に重ならない確定版へは入れない
     private static func assign(_ runs: [TranscriptRun], in liveSpan: Span, rows: [Span]) -> [Int: String] {
-        let candidates = rows.indices.filter { rows[$0].overlap(with: liveSpan) > 0 }
-        var texts: [Int: String] = [:]
+        assignRuns(runs, in: liveSpan, rows: rows).mapValues { $0.map(\.text).joined() }
+    }
+
+    /// `assign`の、行ごとのrunのまま版（収録後の一括認識が、2つの句にまたがるDを句ごとに切るのにも使う）。
+    /// 各runは、`span`に重なる`rows`のうち、runに最も重なる行へ入る（隙間のrunは最も近い行）。行の中のrunは入力の順
+    public static func assignRuns(_ runs: [TranscriptRun], in span: Span, rows: [Span]) -> [Int: [TranscriptRun]] {
+        let candidates = rows.indices.filter { rows[$0].overlap(with: span) > 0 }
+        var assigned: [Int: [TranscriptRun]] = [:]
         for run in runs {
             let span = Span(start: run.startMS, end: run.endMS)
             var best: (row: Int, overlap: Int64)?
@@ -195,9 +201,9 @@ public enum StageTwoPlan {
             if best == nil {
                 best = candidates.min { distance(rows[$0], span) < distance(rows[$1], span) }.map { ($0, 0) }
             }
-            if let best { texts[best.row, default: ""] += run.text }
+            if let best { assigned[best.row, default: []].append(run) }
         }
-        return texts
+        return assigned
     }
 
     /// 2つの範囲の間の距離（重なれば0）
@@ -218,13 +224,12 @@ public enum StageTwoPlan {
 
     /// 1つのライブの文が複数の確定版にまたがる（1対多）時の、確定版ごとのライブの文の切り出し（キーは`finals`の添字）。
     /// - `eligible`: ライブの文へ倒してよい確定版（合成が不採用で、`unavailable`でないもの）。
-    ///   ライブの文にまたがる確定版のうち1つでも含まれなければ、そのライブの文は使わない
-    ///   （合成が採用された行の文は、ライブの文と別の文のままなので、残りだけ倒すと文が欠けたり重なったりする）
+    ///   行ごとに独立に倒す。採用された行（`eligible`でない行）はそのまま、その行のrunは他の行へ動かさず捨てる
     /// - `matched`: 1対1・多対1で既に対応した確定版。その規則を優先し、ここには切り出さない
     /// - 各runは、ライブの文に重なる**全ての**確定版のうち、重なりが最も長い確定版へ割り当てる。
     ///   またがる確定版（owner）でも倒してよい確定版でもない行に割り当たったrunは捨てる（隣の行へ動かさない）。
     ///   どの確定版にも重ならないrun（行と行の隙間）は、最も近い確定版へ入れる。
-    ///   切り出した文が空になるownerが1つでもあれば、そのライブの文は使わない。runが無いライブの文も使わない。
+    ///   切り出した文が空になる行は倒さない。runが無いライブの文は使わない。
     ///   複数のrunのうち発話全体と同じ範囲のrunがあれば、時刻が頼れないので使わない
     public static func liveSlices(
         finals: [Span], lives: [LiveRuns], eligible: Set<Int>, matched: Set<Int>
@@ -242,14 +247,13 @@ public enum StageTwoPlan {
         }
         var slices: [Int: String] = [:]
         for (j, owners) in rows {
-            // 1つの確定版を2つのライブの文が取り合う形は切り分けられない
-            guard owners.allSatisfy({ eligible.contains($0) && !matched.contains($0) && claimed[$0] == 1 }) else {
-                continue
-            }
             let texts = assign(lives[j].runs, in: lives[j].span, rows: finals)
-            let trimmed = owners.map { texts[$0, default: ""].trimmingCharacters(in: .whitespacesAndNewlines) }
-            guard trimmed.allSatisfy({ !$0.isEmpty }) else { continue }
-            for (owner, text) in zip(owners, trimmed) { slices[owner] = text }
+            // 各行を独立に扱う。倒してよい行だけが切れ端を受け取り、採用された行・既に対応した行・2つのライブの文が
+            // 取り合う行は触らない（その行のrunは捨てる）。切れ端が空になる行だけ倒さない
+            for owner in owners where eligible.contains(owner) && !matched.contains(owner) && claimed[owner] == 1 {
+                let text = texts[owner, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { slices[owner] = text }
+            }
         }
         return slices
     }

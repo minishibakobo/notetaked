@@ -54,7 +54,7 @@ public enum DualBatchRecognizer {
         return pair(speech: speechResult, dictation: dictationResult)
     }
 
-    /// Sの確定ごとに、Dの確定を組にする（`CandidateAligner`。Dは長さの半分以上が重なるSにだけ付ける）
+    /// Sの確定ごとに、Dの確定を組にする（`CandidateAligner`。Dは長さの8割以上が収まるSにだけ付ける）
     static func pair(speech: [TranscribedPhrase], dictation: [TranscribedPhrase]) -> [Item] {
         var aligner = CandidateAligner(secondaryMustBeMostlyInside: true)
         var items: [(id: UUID, phrase: TranscribedPhrase)] = []
@@ -64,9 +64,13 @@ public enum DualBatchRecognizer {
             items.append((id, phrase))
             aligner.addPrimary(candidate, id: id, nowMS: 0)
         }
+        let speechSpans = items.compactMap { candidate(of: $0.phrase, engine: .speech) }
+            .map { StageTwoPlan.Span(start: $0.startMS, end: $0.endMS) }
         for phrase in dictation {
-            guard let candidate = candidate(of: phrase, engine: .dictation) else { continue }
-            aligner.addSecondary(candidate, nowMS: 0)
+            for piece in sliced(phrase, by: speechSpans) {
+                guard let candidate = candidate(of: piece, engine: .dictation) else { continue }
+                aligner.addSecondary(candidate, nowMS: 0)
+            }
         }
         // 待ちを使い切った扱いで、残りを全部出す
         var due: [UUID: (primary: FusionCandidate, secondaries: [FusionCandidate])] = [:]
@@ -77,6 +81,19 @@ public enum DualBatchRecognizer {
             guard let entry = due[item.id] else { return nil }
             return (item.phrase, [entry.primary] + entry.secondaries)
         }
+    }
+
+    /// Dの句が複数のSの句にまたがる時、Dのrunを、runの時間の大半が入るSの句ごとに切る（句ごとのDの文は、その句のrunだけ）。
+    /// 切らずに全文を付けると、合成がDの全文を出して他の句の内容と重複する。
+    /// runに時間が無い（複数のrunのどれかが句全体と同じ範囲）か、runが1つ以下の時は切れないので、そのまま返す
+    /// （組にする時の「Dの8割以上が収まる句にだけ付ける」規則が、またがるDを外す）
+    static func sliced(_ phrase: TranscribedPhrase, by speechSpans: [StageTwoPlan.Span]) -> [TranscribedPhrase] {
+        guard phrase.runs.count > 1, let first = phrase.runs.first, speechSpans.count > 1 else { return [phrase] }
+        let span = StageTwoPlan.Span(start: first.startMS, end: phrase.runs.map(\.endMS).max() ?? first.endMS)
+        guard !phrase.runs.contains(where: { $0.startMS <= span.start && $0.endMS >= span.end }) else { return [phrase] }
+        let assigned = StageTwoPlan.assignRuns(phrase.runs, in: span, rows: speechSpans)
+        guard assigned.count > 1 else { return [phrase] }
+        return assigned.keys.sorted().map { TranscribedPhrase(runs: assigned[$0] ?? [], confidence: phrase.confidence) }
     }
 
     private static func candidate(of phrase: TranscribedPhrase, engine: FusionCandidate.Engine) -> FusionCandidate? {

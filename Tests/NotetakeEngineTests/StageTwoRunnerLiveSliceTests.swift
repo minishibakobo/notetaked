@@ -96,7 +96,7 @@ final class StageTwoRunnerLiveSliceTests: XCTestCase {
         XCTAssertEqual(revisions.map(\.text), ["一括一", "一括二"])
     }
 
-    func testNoRowFallsBackWhenOneOfThemWasFused() async throws {
+    func testOnlyTheKeptRowFallsBackToItsSliceWhenTheOtherRowWasFused() async throws {
         let (rows, info) = try writeRecording(
             liveRuns: [TranscriptRun(text: "前半", startMS: 0, endMS: 2_000), TranscriptRun(text: "後半", startMS: 2_000, endMS: 4_000)])
         // 1行目だけ採用される（候補を言い直しただけの出力）
@@ -109,7 +109,7 @@ final class StageTwoRunnerLiveSliceTests: XCTestCase {
         try await run(info, model: model)
 
         let revisions = try await l3(rows)
-        XCTAssertEqual(revisions.map(\.text), ["一括一。", "一括二"])
-        XCTAssertEqual(revisions.map(\.keptDetail), [nil, nil])
+        XCTAssertEqual(revisions.map(\.text), ["一括一。", "後半"])
+        XCTAssertEqual(revisions.map(\.keptDetail), [nil, "live"])
     }
 }

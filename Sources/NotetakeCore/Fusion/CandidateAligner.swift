@@ -25,7 +25,7 @@ public struct CandidateAligner: Sendable {
     private var finals: [Arrived] = []
     private var volatile: FusionCandidate?
 
-    /// - Parameter secondaryMustBeMostlyInside: trueなら、Dの長さの半分以上が重なるSにだけ組にする。
+    /// - Parameter secondaryMustBeMostlyInside: trueなら、Dの長さの8割以上が収まるSにだけ組にする。
     ///   収録後の一括認識は、Dが無音で区切られず全体で1句になり、Sが複数の句に分かれるので、
     ///   既定の規則（短い方の半分以上）だとDの全文が全ての句に付く。ライブは両方が小片ごとに確定するので既定のまま
     public init(primaryWaitMS: Int64 = 4_000, orphanTTLMS: Int64 = 10_000, secondaryMustBeMostlyInside: Bool = false) {
@@ -35,7 +35,7 @@ public struct CandidateAligner: Sendable {
     }
 
     private func pairs(_ primary: FusionCandidate, _ secondary: FusionCandidate) -> Bool {
-        secondaryMustBeMostlyInside ? primary.holdsMostOf(secondary) : secondary.belongs(with: primary)
+        secondaryMustBeMostlyInside ? primary.containsAlmostAllOf(secondary) : secondary.belongs(with: primary)
     }
 
     /// Dが使えなくなった時に、組が増えないprimaryをこれ以上待たせない。待っているものは次の`due`で出る。

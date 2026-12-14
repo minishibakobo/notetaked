@@ -205,23 +205,35 @@ private func span(_ start: Int64, _ end: Int64) -> StageTwoPlan.Span {
             .isEmpty)
 }
 
-@Test func aLiveSentenceIsNotSlicedWhenOneOfItsFinalsWasFusedOrIsAlreadyMatched() {
+@Test func eachRowFallsBackIndependentlyWhenAnotherRowWasFusedOrIsAlreadyMatched() {
     let live = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [run("あ", 0, 3_000), run("い", 3_000, 6_000)])
     let finals = [span(0, 3_000), span(3_000, 6_000)]
 
-    #expect(StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0], matched: []).isEmpty)
-    #expect(StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0, 1], matched: [1]).isEmpty)
+    // 後の行が採用された（倒してよくない）時も、前の行は自分の切れ端へ倒す。採用された行へは何も入れない
+    #expect(StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0], matched: []) == [0: "あ"])
+    #expect(StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0, 1], matched: [1]) == [0: "あ"])
+    #expect(StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [], matched: []).isEmpty)
 }
 
-@Test func aLiveSentenceIsNotSlicedWhenAFinalWouldGetAnEmptySlice() {
+@Test func aFusedMiddleRowKeepsItsOwnTextWhileTheKeptRowsAroundItFallBack() {
+    let live = StageTwoPlan.LiveRuns(
+        span: span(0, 9_000), runs: [run("一", 0, 3_000), run("二", 3_000, 6_000), run("三", 6_000, 9_000)])
+    let finals = [span(0, 3_000), span(3_000, 6_000), span(6_000, 9_000)]
+
+    let slices = StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0, 2], matched: [])
+
+    #expect(slices == [0: "一", 2: "三"])
+}
+
+@Test func aRowWhoseSliceWouldBeEmptyIsNotFilledButTheOthersAre() {
     let live = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [run("あい", 0, 3_000), run("  ", 3_000, 6_000)])
 
     #expect(
         StageTwoPlan.liveSlices(finals: [span(0, 3_000), span(3_000, 6_000)], lives: [live], eligible: [0, 1], matched: [])
-            .isEmpty)
+            == [0: "あい"])
 }
 
-@Test func aFinalContestedByTwoLiveSentencesIsNotSliced() {
+@Test func aFinalContestedByTwoLiveSentencesIsNotSlicedButTheUncontestedRowsAre() {
     let first = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [run("あ", 0, 3_000), run("い", 3_000, 6_000)])
     let second = StageTwoPlan.LiveRuns(span: span(3_000, 9_000), runs: [run("う", 3_000, 6_000), run("え", 6_000, 9_000)])
 
@@ -229,7 +241,7 @@ private func span(_ start: Int64, _ end: Int64) -> StageTwoPlan.Span {
         finals: [span(0, 3_000), span(3_000, 6_000), span(6_000, 9_000)], lives: [first, second], eligible: [0, 1, 2],
         matched: [])
 
-    #expect(slices.isEmpty)
+    #expect(slices == [0: "あ", 2: "え"])
 }
 
 @Test func aLiveSentenceThatFitsOneFinalIsLeftToTheOneToOneRule() {

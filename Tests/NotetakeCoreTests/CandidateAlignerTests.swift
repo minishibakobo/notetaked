@@ -180,7 +180,7 @@ private func dictation(_ text: String, _ start: Int64, _ end: Int64) -> FusionCa
     #expect(aligner.due(nowMS: 200).map(\.id) == [later])
 }
 
-// MARK: - 収録後の一括認識の組（Dの長さの半分以上が重なるSにだけ組にする）
+// MARK: - 収録後の一括認識の組（Dの長さの8割以上が収まるSにだけ組にする）
 
 private func pairedSecondaries(
     _ aligner: inout CandidateAligner, primaries: [(String, Int64, Int64)], dictation: FusionCandidate
@@ -206,7 +206,7 @@ private func pairedSecondaries(
     #expect(paired == ["前": ["D"], "後": []])
 }
 
-@Test func batchAlignerPairsADictationSpanningTwoSpeechPhrasesWithNeitherWhenNoneHoldsHalfOfIt() {
+@Test func batchAlignerPairsADictationSpanningTwoSpeechPhrasesWithNeitherWhenNoneHoldsEightyPercentOfIt() {
     var aligner = CandidateAligner(secondaryMustBeMostlyInside: true)
 
     // Dは0〜10秒で、前に4秒（40%）、後に4秒（40%）しか重ならない
@@ -233,6 +233,30 @@ private func pairedSecondaries(
         &aligner, primaries: [("前", 0, 5_000), ("後", 5_000, 10_000)], dictation: dictation("D", 100, 5_300))
 
     #expect(paired == ["前": ["D"], "後": []])
+}
+
+@Test func batchAlignerDoesNotPairASixtyFortySplitDictationWithEitherPhrase() {
+    var aligner = CandidateAligner(secondaryMustBeMostlyInside: true)
+
+    // Dは0〜10秒。前の句に6秒（60%）、後の句に4秒（40%）
+    let paired = pairedSecondaries(
+        &aligner, primaries: [("前", 0, 6_000), ("後", 6_000, 10_000)], dictation: dictation("D", 0, 10_000))
+
+    #expect(paired == ["前": [], "後": []])
+}
+
+@Test func batchAlignerPairsADictationAtExactlyEightyPercentButNotBelow() {
+    var atBoundary = CandidateAligner(secondaryMustBeMostlyInside: true)
+    var below = CandidateAligner(secondaryMustBeMostlyInside: true)
+
+    // Dは0〜10秒。前の句が8秒（ちょうど80%）、79.9%は7,990ms
+    let eighty = pairedSecondaries(
+        &atBoundary, primaries: [("前", 0, 8_000), ("後", 8_000, 12_000)], dictation: dictation("D", 0, 10_000))
+    let justBelow = pairedSecondaries(
+        &below, primaries: [("前", 0, 7_990), ("後", 7_990, 12_000)], dictation: dictation("D", 0, 10_000))
+
+    #expect(eighty == ["前": ["D"], "後": []])
+    #expect(justBelow == ["前": [], "後": []])
 }
 
 @Test func liveAlignerStillPairsADictationWithEveryOverlappingSpeechPhrase() {

@@ -95,7 +95,7 @@ import Testing
         #expect(LiveAwareStageTwo.text(batch: batch, live: live) == "前半後半")
     }
 
-    @Test func aLiveSentenceOverTwoBatchUtterancesIsNotSlicedWhenOneOfThemWasFusedOrUnavailable() {
+    @Test func aLiveSentenceOverTwoBatchUtterancesOnlyFallsBackTheKeptOnesWhenAnotherWasFusedOrUnavailable() {
         let live = [
             LiveUtterance(
                 startMS: 0, endMS: 4_000, l1Text: "前半後半", l2Text: nil,
@@ -111,8 +111,9 @@ import Testing
             Self.batch("一括一", .kept(reason: .rejected), start: 0, end: 2_000),
             Self.batch("一括二", .kept(reason: .unavailable), start: 2_000, end: 4_000),
         ]
-        #expect(LiveAwareStageTwo.text(batch: fused, live: live) == "一括一合成二")
-        #expect(LiveAwareStageTwo.text(batch: unavailable, live: live) == "一括一一括二")
+        // 採用された行・unavailableの行は触らず、不採用の行だけが自分の切れ端へ倒れる
+        #expect(LiveAwareStageTwo.text(batch: fused, live: live) == "前半合成二")
+        #expect(LiveAwareStageTwo.text(batch: unavailable, live: live) == "前半一括二")
     }
 
     @Test func repeatSummaryKeepsMeanMinMaxAndSkipsMissingValues() throws {

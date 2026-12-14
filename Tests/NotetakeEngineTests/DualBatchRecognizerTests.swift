@@ -73,11 +73,11 @@ final class DualBatchRecognizerTests: XCTestCase {
         XCTAssertTrue(items.allSatisfy { $0.candidates.count == 1 })
     }
 
-    func testPairSharesOneDictationPhraseBetweenSpeechPhrasesItOverlaps() {
+    func testPairDoesNotGiveADictationPhraseSplitHalfAndHalfToEitherSpeechPhrase() {
         let items = DualBatchRecognizer.pair(
             speech: [phrase("一", 0, 1_000), phrase("二", 1_000, 2_000)], dictation: [phrase("一二", 0, 2_000)])
 
-        XCTAssertEqual(items.map(\.candidates.count), [2, 2])
+        XCTAssertEqual(items.map(\.candidates.count), [1, 1])
     }
 
     func testPairDoesNotGiveALongDictationPhraseToSpeechPhrasesThatEachHoldLessThanHalfOfIt() {
@@ -85,6 +85,43 @@ final class DualBatchRecognizerTests: XCTestCase {
             speech: [phrase("一", 1_000, 5_000), phrase("二", 5_000, 9_000)], dictation: [phrase("一二", 0, 10_000)])
 
         XCTAssertEqual(items.map(\.candidates.count), [1, 1])
+    }
+
+    private func timed(_ runs: [(String, Int64, Int64)]) -> TranscribedPhrase {
+        TranscribedPhrase(runs: runs.map { TranscriptRun(text: $0.0, startMS: $0.1, endMS: $0.2) }, confidence: 0.7)
+    }
+
+    func testADictationPhraseSpanningTwoSpeechPhrasesIsSlicedByItsRuns() {
+        let items = DualBatchRecognizer.pair(
+            speech: [phrase("前の句", 0, 5_000), phrase("後の句", 5_000, 10_000)],
+            dictation: [timed([("まえ", 0, 2_500), ("の", 2_500, 5_000), ("あと", 5_000, 7_500), ("の", 7_500, 10_000)])])
+
+        XCTAssertEqual(items.map { $0.candidates.map(\.text) }, [["前の句", "まえの"], ["後の句", "あとの"]])
+        XCTAssertEqual(items[1].candidates[1].startMS, 5_000)
+        XCTAssertEqual(items[1].candidates[1].endMS, 10_000)
+        XCTAssertEqual(items[1].candidates[1].confidence, 0.7)
+    }
+
+    func testARunStraddlingTheBoundaryGoesToThePhraseHoldingMostOfIt() {
+        let items = DualBatchRecognizer.pair(
+            speech: [phrase("前", 0, 5_000), phrase("後", 5_000, 10_000)],
+            dictation: [timed([("まえ", 0, 4_000), ("またぎ", 4_000, 7_000), ("あと", 7_000, 10_000)])])
+
+        // 「またぎ」は4〜7秒で、後の句に2秒、前の句に1秒
+        XCTAssertEqual(items.map { $0.candidates.map(\.text) }, [["前", "まえ"], ["後", "またぎあと"]])
+    }
+
+    func testADictationPhraseWithoutUsableRunsFallsBackToTheEightyPercentRule() {
+        // runが1つ（切れない）。6割・4割に割れるので、どちらの句にも付かない
+        let single = DualBatchRecognizer.pair(
+            speech: [phrase("前", 0, 6_000), phrase("後", 6_000, 10_000)], dictation: [phrase("前後", 0, 10_000)])
+        // runの範囲が句全体と同じ（時刻が無い）。同じく切れない
+        let untimed = DualBatchRecognizer.pair(
+            speech: [phrase("前", 0, 6_000), phrase("後", 6_000, 10_000)],
+            dictation: [timed([("まえ", 0, 10_000), ("あと", 0, 10_000)])])
+
+        XCTAssertEqual(single.map(\.candidates.count), [1, 1])
+        XCTAssertEqual(untimed.map(\.candidates.count), [1, 1])
     }
 
     func testTranscribeRunsBothRecognizersAndPairsTheirResults() async throws {
