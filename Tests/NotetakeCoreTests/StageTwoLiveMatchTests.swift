@@ -368,3 +368,44 @@ private func span(_ start: Int64, _ end: Int64) -> StageTwoPlan.Span {
 
     #expect(slices == [1: "jB側"])
 }
+
+@Test func aOneToOneRowThatAnotherLiveSentenceIntrudesIntoIsNotFallenBack() {
+    // 確定版A 0〜10秒・B 10〜14秒。ライブk 0〜8秒（Aだけ）、ライブj 8〜14秒（頭の2秒がAの中。重なりは短い方の半分に届かずBだけに属す）
+    let lives = [
+        StageTwoPlan.LiveSentence(span: span(0, 8_000), text: "kの文"),
+        StageTwoPlan.LiveSentence(span: span(8_000, 14_000), text: "jの文"),
+    ]
+
+    let sentences = StageTwoPlan.liveSentences(finals: [span(0, 10_000), span(10_000, 14_000)], lives: lives)
+
+    #expect(sentences[0] == nil)
+}
+
+@Test func aManyToOneRowThatAnotherLiveSentenceIntrudesIntoIsNotFallenBack() {
+    // 確定版A 0〜10秒に、ライブ0〜4秒と4〜8秒が収まる。ライブ8〜14秒の頭の2秒もAの中にある
+    let lives = [
+        StageTwoPlan.LiveSentence(span: span(0, 4_000), text: "一つ目"),
+        StageTwoPlan.LiveSentence(span: span(4_000, 8_000), text: "二つ目"),
+        StageTwoPlan.LiveSentence(span: span(8_000, 14_000), text: "隣の文"),
+    ]
+
+    #expect(StageTwoPlan.liveSentences(finals: [span(0, 10_000), span(10_000, 14_000)], lives: lives)[0] == nil)
+}
+
+@Test func aBlankLiveSentenceInsideARowDoesNotBlockItsFallback() {
+    let lives = [
+        StageTwoPlan.LiveSentence(span: span(0, 4_000), text: "あいう"),
+        StageTwoPlan.LiveSentence(span: span(4_000, 5_000), text: " "),
+    ]
+
+    #expect(StageTwoPlan.liveSentences(finals: [span(0, 5_000)], lives: lives) == [0: "あいう"])
+}
+
+@Test func aZeroLengthLiveSentenceDoesNotBlockTheFallbackOfAnyRow() {
+    let lives = [
+        StageTwoPlan.LiveSentence(span: span(0, 4_000), text: "あいう"),
+        StageTwoPlan.LiveSentence(span: span(9_000, 9_000), text: "空"),
+    ]
+
+    #expect(StageTwoPlan.liveSentences(finals: [span(0, 4_000), span(8_000, 10_000)], lives: lives) == [0: "あいう"])
+}

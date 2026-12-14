@@ -140,10 +140,14 @@ public enum StageTwoPlan {
 
     /// `liveMatchIndices`で対応した確定版ごとの、ライブの文（キーは`finals`の添字）と、つないだライブの添字。
     /// ライブの文が隣の確定版の時間に`neighborOverlapToleranceMS`を超えて食い込む時は、そのライブの文のL1のrunのうち
-    /// この確定版に最も重なるrunだけをつなぐ（隣の行の語をこの行に入れない）。runが無ければ、この確定版は倒さない
+    /// この確定版に最も重なるrunだけをつなぐ（隣の行の語をこの行に入れない）。runが無ければ、この確定版は倒さない。
+    /// 対応に入っていない別のライブの文が行に食い込む時（`isLone`）も、その文の語が消えるので倒さない
     static func liveMatchResults(finals: [Span], lives: [LiveSentence]) -> [Int: (indices: [Int], text: String)] {
         var results: [Int: (indices: [Int], text: String)] = [:]
         for (i, indices) in liveMatchIndices(finals: finals, lives: lives) {
+            // 対応に入っていない別のライブの文がこの行に食い込むと、その文の語がこの行のL3から消える
+            let others = lives.indices.filter { !indices.contains($0) && !isBlank(lives[$0].text) }.map { lives[$0].span }
+            guard isLone(finals[i], others: others) else { continue }
             var parts: [String] = []
             var usable = true
             for j in indices {
@@ -211,6 +215,17 @@ public enum StageTwoPlan {
         return assigned
     }
 
+    /// 行（`row`）に、対応に使うライブの文のほかに食い込むライブの文（`others`）が無いか。
+    /// 食い込みが`neighborOverlapToleranceMS`を超える、または短いライブの文（300ms以下）が行の中に収まる
+    /// （重なりがそのライブの文の半分以上）時は、その文の語がこの行のL3から消えるので、倒さない。
+    /// 重なりが無いライブの文は数えない（長さ0の文が`0 < 0`で全ての行を塞がないため）
+    private static func isLone(_ row: Span, others: [Span]) -> Bool {
+        others.allSatisfy { other in
+            let overlap = row.overlap(with: other)
+            return overlap == 0 || (overlap <= neighborOverlapToleranceMS && overlap * 2 < other.duration)
+        }
+    }
+
     /// 2つの範囲の間の距離（重なれば0）
     private static func distance(_ a: Span, _ b: Span) -> Int64 {
         max(0, max(a.start, b.start) - min(a.end, b.end))
@@ -264,13 +279,8 @@ public enum StageTwoPlan {
                     $0 + finals[owner].overlap(with: Span(start: $1.startMS, end: $1.endMS))
                 }
                 // 行に重なるライブの文がこの1つだけで、そのrunが行の半分以上を覆う時だけ倒す
-                // 短いライブの文（300ms以下）が行の中に収まる時も数える（重なりがそのライブの文の半分以上）
-                let lone = lives.indices.allSatisfy { other in
-                    guard other != j else { return true }
-                    let overlap = finals[owner].overlap(with: lives[other].span)
-                    return overlap <= neighborOverlapToleranceMS && overlap * 2 < lives[other].span.duration
-                }
-                if !text.isEmpty, lone, covered * 2 >= finals[owner].duration { slices[owner] = text }
+                let others = lives.indices.filter { $0 != j }.map { lives[$0].span }
+                if !text.isEmpty, isLone(finals[owner], others: others), covered * 2 >= finals[owner].duration { slices[owner] = text }
             }
         }
         return slices
