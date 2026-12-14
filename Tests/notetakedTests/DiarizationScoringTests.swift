@@ -60,4 +60,46 @@ final class DiarizationScoringTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(DiarizationVariant(spec: "baseline")), DiarizationEval.baseline)
         XCTAssertEqual(try XCTUnwrap(DiarizationVariant(spec: "offline")).tuning, .fluidAudioDefault)
     }
+
+    func testVariantSpecReadsTheClusteringConstraintKeys() throws {
+        let variant = try XCTUnwrap(
+            DiarizationVariant(spec: "default:minSpeakers=2,maxSpeakers=4,constrained=0,merge=0.85"))
+
+        XCTAssertEqual(variant.tuning.minSpeakers, 2)
+        XCTAssertEqual(variant.tuning.maxSpeakers, 4)
+        XCTAssertFalse(variant.tuning.constrainedAssignment)
+        XCTAssertEqual(variant.tuning.mergeCosineSimilarity, 0.85)
+        XCTAssertFalse(variant.givesSpeakerCount)
+        XCTAssertFalse(variant.floorsWithSortformer)
+        XCTAssertEqual(DiarizationVariant(spec: variant.label), variant)
+    }
+
+    func testSpeakersSortformerFloorsTheCountAndIsNotTheReferenceCount() throws {
+        let variant = try XCTUnwrap(DiarizationVariant(spec: "default:speakers=sortformer"))
+
+        XCTAssertTrue(variant.floorsWithSortformer)
+        XCTAssertFalse(variant.givesSpeakerCount)
+        XCTAssertEqual(variant.tuning, DiarizationEval.current.tuning)
+        XCTAssertEqual(variant.label, "offline:threshold=0.875,givenThreshold=0.7,fa=0.3,minSeg=0.5,speakers=sortformer")
+        XCTAssertEqual(DiarizationVariant(spec: variant.label), variant)
+    }
+
+    func testConstrainedAcceptsOnlyZeroOrOneAndCountsAreWholeNumbers() {
+        XCTAssertNil(DiarizationVariant(spec: "default:constrained=2"))
+        XCTAssertNil(DiarizationVariant(spec: "default:minSpeakers=0"))
+        XCTAssertNil(DiarizationVariant(spec: "default:maxSpeakers=2.5"))
+        XCTAssertNil(DiarizationVariant(spec: "default:merge=0"))
+        XCTAssertNil(DiarizationVariant(spec: "default:merge=1.5"))
+        XCTAssertNil(DiarizationVariant(spec: "default:speakers=3"))
+    }
+
+    func testDefaultKeepsTheConstraintsOffSoTheCurrentBehaviorIsUnchanged() {
+        let tuning = DiarizationEval.current.tuning
+
+        XCTAssertNil(tuning.minSpeakers)
+        XCTAssertNil(tuning.maxSpeakers)
+        XCTAssertTrue(tuning.constrainedAssignment)
+        XCTAssertNil(tuning.mergeCosineSimilarity)
+        XCTAssertEqual(tuning, DiarizerTuning.offlineTuned)
+    }
 }

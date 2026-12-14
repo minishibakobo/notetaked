@@ -72,7 +72,7 @@ make clean    # .buildと生成済みXcodeプロジェクトを削除
 
 CLI単体: `.build/release/notetaked capture-daemon`を起動しておき、`.build/release/notetaked serve --output <dir> --owner <名前> --source both`（`--source`は`mic` / `system` / `both`で既定`mic`。ほかに`--locale`（既定`ja-JP`）、`--start`、`--input-device <UID>`、`--glossary <path>`）。stdinに`{"cmd":"start"|"stop"|"rotate"|"rename_speaker"|"merge_speakers"|"refinalize"|"quit"}`を送り、stdoutに`status` / `utterance` / `volatile` / `error` / `resolved` / `log` / `input_reset` / `finalize_state` / `finalized`イベントが出る。serveは`capture-desired.json`でcapture-daemonへ取り込みを指示する。
 
-計測: `.build/release/notetaked eval <wav...>`（層ごとのCERと結果が届くまでの時間。`--glossary <path>`で用語集を渡す。`.rttm`があれば話者分離のDERと人数）。値は`docs/eval/2026-12-11-after.md`。
+計測: `.build/release/notetaked eval <wav...>`（層ごとのCERと結果が届くまでの時間。`--glossary <path>`で用語集を渡す。`--repeat N`で層ごとの平均・最小・最大。`.rttm`があれば話者分離のDERと人数。`--diarize-variant`のkeyは`DiarizationVariant`のdocを参照）。値は`docs/eval/2026-12-11-after.md`と`docs/eval/2026-12-14-quality-gaps.md`。
 
 ## Watchを常用する時の注意
 

@@ -1,11 +1,12 @@
 #!/bin/bash
 # 計測用の音声fixtureを作る。`say`は必ず-oでファイルへ出し、スピーカーから流さない。
 # soxは入れていない環境があるため、無音はperlでWAVヘッダーを書いて作る。
-# 複数話者の会話（`conv-*.wav`と正解の話者区間`conv-*.rttm`）は末尾でpython3が組み立てる。
+# 複数話者の会話（`conv-*.wav`と正解の話者区間`conv-*.rttm`）と、雑音・小さな声は末尾でpython3が組み立てる。
+# 出力先は既定でリポジトリのfixture dir。`OUT=<dir>`で別の場所へ作れる（既存のfixtureを書き換えずに確かめたい時）。
 set -euo pipefail
 
 VOICE="${VOICE:-Kyoko}"
-OUT="$(cd "$(dirname "$0")/.." && pwd)/Tests/NotetakeEngineTests/Fixtures/eval"
+OUT="${OUT:-$(cd "$(dirname "$0")/.." && pwd)/Tests/NotetakeEngineTests/Fixtures/eval}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT"
@@ -55,6 +56,9 @@ VOICES = {
     "f1": (None, 1.00, 190), "m1": (25, 0.84, 170), "f2": (55, 1.14, 210), "m2": (35, 0.92, 185),
     "f3": (45, 1.06, 200), "m3": (20, 0.78, 160), "f4": (None, 0.95, 225),
     # 1人が調子を変えて話す型。同じ声の高さの周りで、話速・高さ・声道の長さを少しずつ揺らす
+    # 検証用の3人（conv-3-wide）。高さ・話速・声道の差を、f3 / m3 / f4の間より広げる（m4は近すぎて材料にならなかった）。
+    # 高く速く声道が短い / 低く遅く声道が長い / 中間
+    "f5": (65, 1.25, 235), "m5": (10, 0.70, 140), "n5": (50, 1.00, 175),
     "v1": (None, 1.00, 185), "v2": (35, 0.96, 205), "v3": (45, 1.04, 170), "v4": (30, 0.98, 215),
     "v5": (None, 1.03, 195), "v6": (40, 0.95, 175),
 }
@@ -129,6 +133,21 @@ CONVERSATIONS = {
         ("A", "v1", 350, "何か気になる点があれば、遠慮なく声をかけてください。以上です。ありがとうございました。"),
     ],
     # 調整に使わず、検証だけに使う会話。文は他の会話で使っていない。声の型はf3 / f4が検証用だけで、m3はconv-2-longと共用
+    # 検証用の2本目。声の型を3人とも広げた（高く速い / 低く遅い / 中間）。文は他で使っていない
+    "conv-3-wide": [
+        ("A", "f5", 400, "おはようございます。先月から続けている、機器の入れ替えの件ですが、進み具合を共有させてください。"),
+        ("B", "m5", 450, "お願いします。こちらでは、古い機器の撤去が、ちょうど終わったところです。"),
+        ("C", "n5", 400, "新しい機器への移行は、来週の水曜日に行う予定です。事前の連絡は済ませてあります。"),
+        ("A", "f5", 300, "助かります。"),
+        ("B", "m5", 450, "ただ、一部の部署から、作業の時間帯を変えてほしいという要望が出ています。"),
+        ("C", "n5", 350, "夜間であれば問題ないそうなので、その時間で調整しましょう。"),
+        ("A", "f5", 300, "分かりました。では、夜の九時から始める想定で、案内を作り直します。"),
+        ("B", "m5", 400, "了解しました。作業の担当者にも、同じ内容を伝えておきます。"),
+        ("C", "n5", 300, "お願いします。"),
+        ("A", "f5", 400, "ほかに、確認しておくことはありますか。"),
+        ("B", "m5", 450, "特にありません。"),
+        ("C", "n5", 300, "こちらもありません。ありがとうございました。"),
+    ],
     "conv-3-holdout": [
         ("A", "f3", 400, "お疲れさまです。先週お願いした、会議の録音の整理は、進んでいますか。"),
         ("B", "m3", 350, "はい、半分ほど終わりました。残りは、今週の末までに片付けます。"),
@@ -196,6 +215,42 @@ for name, turns in CONVERSATIONS.items():
         for start, duration, speaker in rttm:
             f.write(f"SPEAKER {name} 1 {start:.3f} {duration:.3f} <NA> <NA> {speaker} <NA> <NA>\n")
     print(f"{name}: {len(mix) / RATE:.1f}s, {len(set(s for _, _, s in rttm))} speakers, {len(rttm)} turns")
+
+# --- 雑音と小さな声（暫定文の抑制の閾値を決める材料） ---
+import random
+
+def rms_dbfs_scale(samples, target_dbfs):
+    """samplesのRMSがtarget_dbfsになる倍率"""
+    rms = (sum(x * x for x in samples) / len(samples)) ** 0.5
+    return (32767 * 10 ** (target_dbfs / 20)) / rms
+
+def room_noise(seconds, dbfs, seed):
+    """ゆっくりした揺れ（1次の低域通過）の雑音。部屋の空調に近い。seedを固定して毎回同じ値にする"""
+    rng = random.Random(seed)
+    state, raw = 0.0, []
+    for _ in range(RATE * seconds):
+        state = 0.85 * state + rng.gauss(0, 1)
+        raw.append(state)
+    scale = rms_dbfs_scale(raw, dbfs)
+    return [max(-32768, min(32767, round(x * scale))) for x in raw]
+
+# 正解が空。声が無いのに暫定文が出ないことを見る
+for name, dbfs, seed in (("noise-60", -60, 60), ("noise-50", -50, 50)):
+    write_wav(os.path.join(OUT, f"{name}.wav"), RATE, room_noise(15, dbfs, seed))
+    open(os.path.join(OUT, f"{name}.txt"), "w").close()
+
+# 小さな声。発話中のRMSを-42dBFSへ下げ、-62dBFSの雑音の上に載せる（普通の声は-25dBFS前後）
+QUIET_TEXT = "小さな声で、静かな部屋の隅から話しています。聞こえているでしょうか。"
+voice = trim(utterance(0, "f1", QUIET_TEXT, "quiet-voice"))
+voice_scale = rms_dbfs_scale(voice, -42)
+floor = room_noise(len(voice) // RATE + 3, -62, 62)
+mixed = floor[:]
+offset = RATE  # 声の前に1秒の雑音だけの区間
+for i, x in enumerate(voice):
+    mixed[offset + i] = max(-32768, min(32767, mixed[offset + i] + round(x * voice_scale)))
+write_wav(os.path.join(OUT, "quiet-voice.wav"), RATE, mixed)
+with open(os.path.join(OUT, "quiet-voice.txt"), "w") as f:
+    f.write(QUIET_TEXT)
 PY
 
-afinfo "$OUT"/conv-*.wav | grep -E '^File:|estimated duration'
+afinfo "$OUT"/conv-*.wav "$OUT"/noise-*.wav "$OUT"/quiet-voice.wav | grep -E '^File:|estimated duration'

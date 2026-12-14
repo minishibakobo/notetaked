@@ -60,20 +60,85 @@ public enum OfflineSpeakerDiarization {
         try await manager.prepareModels(configuration: configuration)
     }
 
-    private static func runOffline(
-        source: MappedPCMSampleSource, speakers: Int?, tuning: DiarizerTuning, computeUnits: MLComputeUnits,
-        progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> Output {
+    /// offlineの設定。`prepare`が見るのは`embedding.minSegmentDurationSeconds`だけで、他は全て`cluster`が見る
+    /// （FluidAudio 0.x）。この組み立てを`runOffline`と`OfflineClusteringSession`で共有する
+    static func offlineConfig(tuning: DiarizerTuning, speakers: Int?) -> OfflineDiarizerConfig {
         var config = OfflineDiarizerConfig.default
         config.clustering.threshold = speakers == nil ? tuning.clusteringThreshold : tuning.clusteringThresholdWithSpeakers
         config.segmentation.minDurationOn = tuning.minDurationOn
         config.segmentation.minDurationOff = tuning.minDurationOff
         config.embedding.minSegmentDurationSeconds = tuning.minSegmentDuration
         config.clustering.warmStartFa = tuning.vbxFa
+        config.clustering.minSpeakers = tuning.minSpeakers
+        config.clustering.maxSpeakers = tuning.maxSpeakers
+        config.clustering.constrainedAssignment = tuning.constrainedAssignment
         if let speakers {
             config.clustering.numSpeakers = speakers
         }
-        let manager = OfflineDiarizerManager(config: config)
+        return config
+    }
+
+    private static func output(of result: DiarizationResult, tuning: DiarizerTuning) -> Output {
+        let turns = result.segments.map { segment in
+            SpeakerTurn(
+                speaker: segment.speakerId, startMS: Int64((Double(segment.startTimeSeconds) * 1000).rounded()),
+                endMS: Int64((Double(segment.endTimeSeconds) * 1000).rounded()))
+        }
+        let output = Output(turns: turns, centroids: result.speakerDatabase ?? [:])
+        guard let threshold = tuning.mergeCosineSimilarity else { return output }
+        return merged(output, cosineThreshold: threshold)
+    }
+
+    /// centroid同士のcos類似度が`cosineThreshold`以上の話者を、番号の小さい方へ併合する（推移的に）。
+    /// 併合した後の話者idは連番にしない（`S1`と`S3`が残りうる）。区間は併合しても1つにつながない
+    public static func merged(_ output: Output, cosineThreshold: Double) -> Output {
+        let ids = output.centroids.keys.sorted { Self.speakerNumber($0) < Self.speakerNumber($1) }
+        var parent: [String: String] = Dictionary(uniqueKeysWithValues: ids.map { ($0, $0) })
+        func root(_ id: String) -> String {
+            var current = id
+            while let next = parent[current], next != current { current = next }
+            return current
+        }
+        for (index, first) in ids.enumerated() {
+            for second in ids[(index + 1)...] {
+                guard let a = output.centroids[first], let b = output.centroids[second],
+                    cosineSimilarity(a, b) >= cosineThreshold
+                else { continue }
+                let (rootA, rootB) = (root(first), root(second))
+                guard rootA != rootB else { continue }
+                // 番号の小さい方を根にする
+                if Self.speakerNumber(rootA) <= Self.speakerNumber(rootB) { parent[rootB] = rootA } else { parent[rootA] = rootB }
+            }
+        }
+        let turns = output.turns.map { turn -> SpeakerTurn in
+            guard parent[turn.speaker] != nil else { return turn }
+            return SpeakerTurn(speaker: root(turn.speaker), startMS: turn.startMS, endMS: turn.endMS)
+        }
+        let centroids = output.centroids.filter { root($0.key) == $0.key }
+        return Output(turns: turns, centroids: centroids)
+    }
+
+    private static func speakerNumber(_ id: String) -> Int {
+        Int(id.drop(while: { !$0.isNumber })) ?? Int.max
+    }
+
+    private static func cosineSimilarity(_ a: [Float], _ b: [Float]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return -1 }
+        var dot = 0.0, normA = 0.0, normB = 0.0
+        for index in a.indices {
+            dot += Double(a[index]) * Double(b[index])
+            normA += Double(a[index]) * Double(a[index])
+            normB += Double(b[index]) * Double(b[index])
+        }
+        let denominator = (normA * normB).squareRoot()
+        return denominator == 0 ? -1 : dot / denominator
+    }
+
+    private static func runOffline(
+        source: MappedPCMSampleSource, speakers: Int?, tuning: DiarizerTuning, computeUnits: MLComputeUnits,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> Output {
+        let manager = OfflineDiarizerManager(config: offlineConfig(tuning: tuning, speakers: speakers))
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
         try await manager.prepareModels(configuration: configuration)
@@ -81,14 +146,64 @@ public enum OfflineSpeakerDiarization {
             let result = try await manager.process(audioSource: source, audioLoadingSeconds: 0) { processed, total in
                 progress(Double(processed) / Double(max(1, total)))
             }
-            let turns = result.segments.map { segment in
-                SpeakerTurn(
-                    speaker: segment.speakerId, startMS: Int64((Double(segment.startTimeSeconds) * 1000).rounded()),
-                    endMS: Int64((Double(segment.endTimeSeconds) * 1000).rounded()))
-            }
-            return Output(turns: turns, centroids: result.speakerDatabase ?? [:])
+            return output(of: result, tuning: tuning)
         } catch OfflineDiarizationError.noSpeechDetected {
             return Output(turns: [], centroids: [:])
+        }
+    }
+
+    /// 推論（`prepare`）を1回にして、`cluster`の設定だけを変えて何度も話者分離する、計測と探索のための口。
+    /// 本番の確定は使わず`run`を呼ぶ。`prepare`が見る設定は`DiarizerTuning.minSegmentDuration`だけなので、
+    /// 同じ値の設定の間でだけ`PreparedOffline`を共有できる
+    public final class OfflineClusteringSession: @unchecked Sendable {
+        private let models: OfflineDiarizerModels
+
+        private init(models: OfflineDiarizerModels) {
+            self.models = models
+        }
+
+        /// modelを1回だけ読み込む。取得できなければthrowする
+        public static func make(computeUnits: MLComputeUnits = OfflineSpeakerDiarization.defaultComputeUnits) async throws
+            -> OfflineClusteringSession
+        {
+            let configuration = MLModelConfiguration()
+            configuration.computeUnits = computeUnits
+            return OfflineClusteringSession(models: try await OfflineDiarizerModels.load(configuration: configuration))
+        }
+
+        public struct PreparedOffline: Sendable {
+            let value: PreparedDiarization
+            public let minSegmentDuration: Double
+        }
+
+        /// 音声に発話が無ければnil（`cluster`へ渡さず、区間の無い結果として扱う）
+        public func prepare(
+            source: MappedPCMSampleSource, tuning: DiarizerTuning, progress: @escaping @Sendable (Double) -> Void
+        ) async throws -> PreparedOffline? {
+            let manager = OfflineDiarizerManager(config: OfflineSpeakerDiarization.offlineConfig(tuning: tuning, speakers: nil))
+            manager.initialize(models: models)
+            do {
+                let prepared = try await manager.prepare(audioSource: source, audioLoadingSeconds: 0) { processed, total in
+                    progress(Double(processed) / Double(max(1, total)))
+                }
+                return PreparedOffline(value: prepared, minSegmentDuration: tuning.minSegmentDuration)
+            } catch OfflineDiarizationError.noSpeechDetected {
+                return nil
+            }
+        }
+
+        /// `prepared`を作った時と`minSegmentDuration`が違う設定は、推論が変わるので受けない
+        public func cluster(_ prepared: PreparedOffline, speakers: Int?, tuning: DiarizerTuning) throws -> Output {
+            guard prepared.minSegmentDuration == tuning.minSegmentDuration else {
+                throw OfflineDiarizationError.invalidConfiguration("minSegmentDurationが違う設定でprepareを共有できない")
+            }
+            let manager = OfflineDiarizerManager(config: OfflineSpeakerDiarization.offlineConfig(tuning: tuning, speakers: speakers))
+            manager.initialize(models: models)
+            do {
+                return OfflineSpeakerDiarization.output(of: try manager.cluster(prepared.value), tuning: tuning)
+            } catch OfflineDiarizationError.noSpeechDetected {
+                return Output(turns: [], centroids: [:])
+            }
         }
     }
 

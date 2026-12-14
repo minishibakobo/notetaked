@@ -107,4 +107,60 @@ final class OfflineSpeakerDiarizationTests: XCTestCase {
 
         XCTAssertGreaterThan(result.realtimeFactor, 10, "\(result.realtimeFactor)倍")
     }
+
+    // MARK: - 調整値の写し方（モデル不要）
+
+    func testDefaultTuningsLeaveTheClusteringConstraintsAtFluidAudioDefaults() {
+        for tuning in [DiarizerTuning.offlineTuned, .fluidAudioDefault] {
+            let config = OfflineSpeakerDiarization.offlineConfig(tuning: tuning, speakers: nil)
+
+            XCTAssertNil(config.clustering.minSpeakers)
+            XCTAssertNil(config.clustering.maxSpeakers)
+            XCTAssertNil(config.clustering.numSpeakers)
+            XCTAssertEqual(config.clustering.constrainedAssignment, OfflineDiarizerConfig.default.clustering.constrainedAssignment)
+        }
+    }
+
+    func testConstraintKeysReachTheClusteringConfig() {
+        var tuning = DiarizerTuning.offlineTuned
+        tuning.minSpeakers = 2
+        tuning.maxSpeakers = 4
+        tuning.constrainedAssignment = false
+
+        let config = OfflineSpeakerDiarization.offlineConfig(tuning: tuning, speakers: 3)
+
+        XCTAssertEqual(config.clustering.minSpeakers, 2)
+        XCTAssertEqual(config.clustering.maxSpeakers, 4)
+        XCTAssertEqual(config.clustering.numSpeakers, 3)
+        XCTAssertFalse(config.clustering.constrainedAssignment)
+        XCTAssertEqual(config.clustering.threshold, tuning.clusteringThresholdWithSpeakers)
+    }
+
+    func testMergeJoinsSpeakersWhoseCentroidsAreCloseAndKeepsTheLowerNumber() {
+        let output = OfflineSpeakerDiarization.Output(
+            turns: [
+                SpeakerTurn(speaker: "S1", startMS: 0, endMS: 1000),
+                SpeakerTurn(speaker: "S2", startMS: 1000, endMS: 2000),
+                SpeakerTurn(speaker: "S3", startMS: 2000, endMS: 3000),
+            ],
+            centroids: ["S1": [1, 0], "S2": [0, 1], "S3": [0.99, 0.05]])
+
+        let merged = OfflineSpeakerDiarization.merged(output, cosineThreshold: 0.9)
+
+        XCTAssertEqual(merged.turns.map(\.speaker), ["S1", "S2", "S1"])
+        XCTAssertEqual(Set(merged.centroids.keys), ["S1", "S2"])
+    }
+
+    func testMergeIsTransitiveAndLeavesDistantSpeakersAlone() {
+        let output = OfflineSpeakerDiarization.Output(
+            turns: ["S1", "S2", "S3", "S4"].enumerated().map {
+                SpeakerTurn(speaker: $0.element, startMS: Int64($0.offset) * 1000, endMS: Int64($0.offset + 1) * 1000)
+            },
+            centroids: ["S1": [1, 0], "S2": [0.9, 0.436], "S3": [0.62, 0.785], "S4": [-1, 0]])
+
+        // S1-S2のcos=0.9、S2-S3のcos=0.9で、S1-S3は0.62なので、閾値0.89ではS1・S2・S3が推移的につながる
+        let merged = OfflineSpeakerDiarization.merged(output, cosineThreshold: 0.89)
+
+        XCTAssertEqual(merged.turns.map(\.speaker), ["S1", "S1", "S1", "S4"])
+    }
 }

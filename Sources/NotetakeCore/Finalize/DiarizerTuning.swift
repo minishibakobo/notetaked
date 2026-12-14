@@ -18,11 +18,20 @@ public struct DiarizerTuning: Sendable, Equatable {
     /// sortformer / lseend: 発話の始まり・終わりと見なす確率
     public var onsetThreshold: Float
     public var offsetThreshold: Float
+    /// offline: 話者数の下限・上限。自動で決まった人数が範囲の外にある時だけ効く。nilなら制約しない
+    public var minSpeakers: Int?
+    public var maxSpeakers: Int?
+    /// offline: 同じ小片の中の話者を別々のclusterへ割り当てるか。falseにすると、小片内で複数人が重なる時に
+    /// 同じclusterへ寄せられる
+    public var constrainedAssignment: Bool
+    /// offline: 話者分離の後に、centroid同士のcos類似度がこの値以上の話者を1人へ併合する。nilなら併合しない
+    public var mergeCosineSimilarity: Double?
 
     public init(
         clusteringThreshold: Double = 0.6, clusteringThresholdWithSpeakers: Double = 0.6, vbxFa: Double = 0.07, minSegmentDuration: Double = 1.0,
         minDurationOn: Double = 0, minDurationOff: Double = 0, onsetThreshold: Float = 0.5,
-        offsetThreshold: Float = 0.5
+        offsetThreshold: Float = 0.5, minSpeakers: Int? = nil, maxSpeakers: Int? = nil,
+        constrainedAssignment: Bool = true, mergeCosineSimilarity: Double? = nil
     ) {
         self.clusteringThreshold = clusteringThreshold
         self.clusteringThresholdWithSpeakers = clusteringThresholdWithSpeakers
@@ -32,6 +41,10 @@ public struct DiarizerTuning: Sendable, Equatable {
         self.minDurationOff = minDurationOff
         self.onsetThreshold = onsetThreshold
         self.offsetThreshold = offsetThreshold
+        self.minSpeakers = minSpeakers
+        self.maxSpeakers = maxSpeakers
+        self.constrainedAssignment = constrainedAssignment
+        self.mergeCosineSimilarity = mergeCosineSimilarity
     }
 
     /// FluidAudioの既定そのまま（改修前の値）

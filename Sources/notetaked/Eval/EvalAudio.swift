@@ -39,6 +39,12 @@ enum EvalAudio {
         var finalLagMS: Int?
         var firstFusedMS: Int?
         var fusedLagMS: Int?
+        /// 最初の空でない暫定文（L0）が届くまで。確定（L1）が先に届いた時刻は含めない
+        var firstVolatileMS: Int?
+        /// 空でない暫定文が届いた回数
+        var volatileCount: Int
+        /// 確定ごとの、音声の先頭からのmsと文。`runBatch`へ渡す
+        var utterances: [LiveUtterance]
     }
 
     /// 音声を流している間にcollectorとfeederが共有する、結果の到着の記録
@@ -49,24 +55,30 @@ enum EvalAudio {
         private var lastFinal: ContinuousClock.Instant?
         private var firstFused: ContinuousClock.Instant?
         private var lastFused: ContinuousClock.Instant?
+        private var firstVolatile: ContinuousClock.Instant?
+        private var volatileCount = 0
         /// 確定（L1）の到着順
-        private var primaries: [(id: UUID, text: String)] = []
+        private var primaries: [(id: UUID, text: String, startMS: Int, endMS: Int)] = []
         private var readyCount = 0
         private var outcomes: [UUID: FusionOutcome] = [:]
 
-        func recordText(_ text: String, at now: ContinuousClock.Instant) {
+        func recordVolatile(_ text: String, at now: ContinuousClock.Instant) {
             lock.withLock {
-                if firstText == nil, !text.isEmpty { firstText = now }
+                if !text.isEmpty {
+                    if firstText == nil { firstText = now }
+                    if firstVolatile == nil { firstVolatile = now }
+                    volatileCount += 1
+                }
                 lastPiece = now
             }
         }
 
-        func recordPrimary(id: UUID, text: String, at now: ContinuousClock.Instant) {
+        func recordPrimary(id: UUID, candidate: FusionCandidate, at now: ContinuousClock.Instant) {
             lock.withLock {
-                if firstText == nil, !text.isEmpty { firstText = now }
+                if firstText == nil, !candidate.text.isEmpty { firstText = now }
                 lastPiece = now
                 lastFinal = now
-                primaries.append((id, text))
+                primaries.append((id, candidate.text, Int(candidate.startMS), Int(candidate.endMS)))
             }
         }
 
@@ -88,6 +100,9 @@ enum EvalAudio {
             var lastFinal: ContinuousClock.Instant?
             var firstFused: ContinuousClock.Instant?
             var lastFused: ContinuousClock.Instant?
+            var firstVolatile: ContinuousClock.Instant?
+            var volatileCount: Int
+            var utterances: [LiveUtterance]
             var l1Text: String
             var l2Text: String
             /// 確定のうち、合成の入力が出ていない / 合成の結果が届いていない数
@@ -101,9 +116,16 @@ enum EvalAudio {
                     if case .fused(let text, _)? = outcomes[primary.id] { return text }
                     return primary.text
                 }
+                let utterances = primaries.map { primary -> LiveUtterance in
+                    var l2: String?
+                    if case .fused(let text, _)? = outcomes[primary.id] { l2 = text }
+                    return LiveUtterance(
+                        startMS: primary.startMS, endMS: primary.endMS, l1Text: primary.text, l2Text: l2)
+                }
                 return Snapshot(
                     firstText: firstText, lastPiece: lastPiece, lastFinal: lastFinal, firstFused: firstFused,
-                    lastFused: lastFused, l1Text: primaries.map(\.text).joined(), l2Text: fused.joined(),
+                    lastFused: lastFused, firstVolatile: firstVolatile, volatileCount: volatileCount,
+                    utterances: utterances, l1Text: primaries.map(\.text).joined(), l2Text: fused.joined(),
                     awaitingReady: primaries.count - readyCount, awaitingOutcome: readyCount - outcomes.count)
             }
         }
@@ -134,9 +156,9 @@ enum EvalAudio {
             for await output in outputs {
                 switch output {
                 case .volatile(let text):
-                    arrivals.recordText(text, at: clock.now)
+                    arrivals.recordVolatile(text, at: clock.now)
                 case .primary(let id, let candidate):
-                    arrivals.recordPrimary(id: id, text: candidate.text, at: clock.now)
+                    arrivals.recordPrimary(id: id, candidate: candidate, at: clock.now)
                 case .candidatesReady(let id, let primary, let secondaries):
                     arrivals.recordReady()
                     await fusion.submit(
@@ -206,7 +228,9 @@ enum EvalAudio {
             firstTextMS: measured.firstText.map { milliseconds(of: $0 - started) },
             finalLagMS: measured.lastFinal.map { milliseconds(of: $0 - audioEnd) },
             firstFusedMS: measured.firstFused.map { milliseconds(of: $0 - started) },
-            fusedLagMS: measured.lastFused.map { milliseconds(of: $0 - audioEnd) })
+            fusedLagMS: measured.lastFused.map { milliseconds(of: $0 - audioEnd) },
+            firstVolatileMS: measured.firstVolatile.map { milliseconds(of: $0 - started) },
+            volatileCount: measured.volatileCount, utterances: measured.utterances)
     }
 
     struct BatchResult {
@@ -214,13 +238,15 @@ enum EvalAudio {
         var stageOneText: String
         /// 二段目の合成をした文
         var stageTwoText: String
+        /// 二段目へライブの結果を反映した文（`LiveAwareStageTwo`）
+        var stageTwoLiveText: String
     }
 
     /// 生音声の全sampleを2系統で一括認識し（一段目）、確定ごとの合成（二段目）をして、それぞれの文を返す。
-    /// 合成は収録後の確定と同じ`StageTwoFusion`
-    static func runBatch(samples: [Float], locale: Locale, glossary: Glossary, model: FusionModel?) async throws
-        -> BatchResult
-    {
+    /// 合成は収録後の確定と同じ`StageTwoFusion`。`live`は同じ音声を流した`runLive`の発話ごとの結果
+    static func runBatch(
+        samples: [Float], locale: Locale, glossary: Glossary, model: FusionModel?, live: [LiveUtterance]
+    ) async throws -> BatchResult {
         let rawURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("notetaked-eval-\(UUID().uuidString).f32")
         try CapturePCM.encode(samples).write(to: rawURL)
@@ -252,7 +278,14 @@ enum EvalAudio {
             if case .fused(let fused, _)? = outcomes[line.utterance] { return fused }
             return text
         }
-        return BatchResult(stageOneText: stageOne.joined(), stageTwoText: stageTwo.joined())
+        let utterances = zip(items, zip(stageOne, stageTwo)).map { item, texts in
+            BatchUtterance(
+                startMS: Int(item.candidates[0].startMS), endMS: Int(item.candidates[0].endMS),
+                stageOneText: texts.0, stageTwoText: texts.1)
+        }
+        return BatchResult(
+            stageOneText: stageOne.joined(), stageTwoText: stageTwo.joined(),
+            stageTwoLiveText: LiveAwareStageTwo.text(batch: utterances, live: live))
     }
 
     /// 合成の結果を、採否と理由が分かる1行にする（L2 / L3が変わらない時の原因の切り分け用）

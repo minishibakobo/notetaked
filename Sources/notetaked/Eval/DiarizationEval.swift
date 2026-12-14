@@ -67,12 +67,84 @@ enum DiarizationEval {
         let source = try MappedPCMSampleSource(url: raw)
         let clock = ContinuousClock()
         let started = clock.now
+        var tuning = variant.tuning
+        if variant.floorsWithSortformer {
+            let counted = try await sortformerSpeakerCount(source: source, computeUnits: computeUnits)
+            tuning.minSpeakers = counted.count
+        }
         let output = try await OfflineSpeakerDiarization.run(
             source: source, speakers: variant.givesSpeakerCount ? Set(reference.map(\.speaker)).count : nil,
-            kind: variant.kind, tuning: variant.tuning, computeUnits: computeUnits, progress: { _ in })
+            kind: variant.kind, tuning: tuning, computeUnits: computeUnits, progress: { _ in })
         let elapsed = (clock.now - started) / .seconds(1)
         return Result(
             score: DiarizationScoring.score(reference: reference, hypothesis: output.turns), audioSeconds: seconds,
             elapsedSeconds: elapsed, turns: output.turns)
+    }
+
+    /// Sortformerが数えた話者の人数と、その処理の秒数
+    private static func sortformerSpeakerCount(source: MappedPCMSampleSource, computeUnits: MLComputeUnits) async throws
+        -> (count: Int, seconds: Double)
+    {
+        let clock = ContinuousClock()
+        let started = clock.now
+        let output = try await OfflineSpeakerDiarization.run(
+            source: source, speakers: nil, kind: .sortformer, tuning: nil, computeUnits: computeUnits, progress: { _ in })
+        return (max(1, Set(output.turns.map(\.speaker)).count), (clock.now - started) / .seconds(1))
+    }
+
+    /// 同じWAVを複数の設定で測る。offlineの設定は、推論（`prepare`）を`minSegmentDuration`ごとに1回だけにして、
+    /// `cluster`の設定だけ変えて回す（探索が安くなる）。`elapsedSeconds`はmodelの読み込みを含まず、
+    /// 共有した推論の秒数をその設定が単独で走った時と同じく全て足した値（`evaluate`の1設定ずつの値と、
+    /// modelの読み込み分だけ違う）。offline以外の方式は`run`を1設定ずつ呼ぶ。結果は`variants`と同じ順
+    static func evaluateMany(
+        variants: [DiarizationVariant], wav: URL, reference: [SpeakerTurn],
+        computeUnits: MLComputeUnits = OfflineSpeakerDiarization.defaultComputeUnits,
+        onStart: (DiarizationVariant) -> Void = { _ in }
+    ) async throws -> [Result] {
+        let (raw, seconds) = try writeRawPCM(wav: wav)
+        defer { try? FileManager.default.removeItem(at: raw) }
+        let source = try MappedPCMSampleSource(url: raw)
+        let clock = ContinuousClock()
+        let referenceCount = Set(reference.map(\.speaker)).count
+        var session: OfflineSpeakerDiarization.OfflineClusteringSession?
+        var prepared: [Double: (value: OfflineSpeakerDiarization.OfflineClusteringSession.PreparedOffline?, seconds: Double)] = [:]
+        var sortformer: (count: Int, seconds: Double)?
+        var results: [Result] = []
+        for variant in variants {
+            onStart(variant)
+            guard variant.kind == .offline else {
+                results.append(try await evaluate(variant: variant, wav: wav, reference: reference, computeUnits: computeUnits))
+                continue
+            }
+            if session == nil { session = try await .make(computeUnits: computeUnits) }
+            guard let session else { throw CocoaError(.fileReadUnknown) }
+            let key = variant.tuning.minSegmentDuration
+            if prepared[key] == nil {
+                let preparedAt = clock.now
+                let value = try await session.prepare(source: source, tuning: variant.tuning, progress: { _ in })
+                prepared[key] = (value, (clock.now - preparedAt) / .seconds(1))
+            }
+            var tuning = variant.tuning
+            var extraSeconds = 0.0
+            if variant.floorsWithSortformer {
+                if sortformer == nil { sortformer = try await sortformerSpeakerCount(source: source, computeUnits: computeUnits) }
+                tuning.minSpeakers = sortformer?.count
+                extraSeconds = sortformer?.seconds ?? 0
+            }
+            let clusteredAt = clock.now
+            let output: OfflineSpeakerDiarization.Output
+            if let shared = prepared[key]?.value {
+                output = try session.cluster(
+                    shared, speakers: variant.givesSpeakerCount ? referenceCount : nil, tuning: tuning)
+            } else {
+                output = OfflineSpeakerDiarization.Output(turns: [], centroids: [:])
+            }
+            let elapsed = (clock.now - clusteredAt) / .seconds(1) + (prepared[key]?.seconds ?? 0) + extraSeconds
+            results.append(
+                Result(
+                    score: DiarizationScoring.score(reference: reference, hypothesis: output.turns), audioSeconds: seconds,
+                    elapsedSeconds: elapsed, turns: output.turns))
+        }
+        return results
     }
 }
