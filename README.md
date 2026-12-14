@@ -17,7 +17,7 @@ Mac・iPhone・Watchの間に接続（ペアリング）は無い。端末ごと
 | L0 | 収録中 | 暫定。確定前の途中結果（画面に暫定として出る） |
 | L1 | 収録中 | 確定。`SpeechTranscriber`の確定結果 |
 | L2 | 収録中 | 端末上のLLM（Foundation Models）が、`SpeechTranscriber`と`DictationTranscriber`の2つの候補と用語集から作る合成。候補に無い内容は足さない（作りすぎ検査で不採用ならL1のまま） |
-| L3 | 収録後 | 収録した生音声の一括の確定。一段目は2系統の認識と話者分離（合成なし）、二段目は合成。話者付きの`final.md`になる |
+| L3 | 収録後 | 収録した生音声の一括の確定。一段目は2系統の認識と話者分離（合成なし）、二段目は合成。話者付きの`final.md`になる。二段目の合成が採用されない行は、対応するライブの文（L2、無ければL1）へ倒す |
 
 用語集（固有名詞・社内用語）はLLMの合成だけに効く。`contextualStrings`はja-JPで効かない。用語集は、設定の1行1語の一覧と、ownerの名前と、その端末の過去の収録の話者名から作る。Macは設定Window、iPhoneは「用語集を編集」で編集する。
 
@@ -94,6 +94,7 @@ CLI単体: `.build/release/notetaked capture-daemon`を起動しておき、`.bu
 - `HANDOFF.md`: 現在の状態・環境の注意・実機で未確認・次にやること（作業はここから）
 - `docs/ios-watch.md`: iPhone / Watchの状態・注意・未確認
 - `docs/eval/2026-12-11-after.md`: 改修前と改修後の計測（`baseline` / `spike` / `diarization` / `after-mac`も同じdir）
+- `docs/eval/2026-12-14-quality-gaps.md`: 品質の3件（L3をL2より悪くしない・無音のL0を出さない・話者分離の過統合）の改修前後の計測と、採らなかった案。先頭の「まとめ」が最新
 - `docs/superpowers/specs/2026-10-03-batch-finalize-redesign-design.md`: 確定処理（収録後の一括の文字起こしと話者分離）の設計。他のspec / planは`docs/superpowers/`
 - `.claude/skills/`: `verify`（検証ゲート）/ `mac-app`（appの起動・メニュー・設定の自動操作）/ `device`（iPhone / Watchのインストール・起動・crash log）/ `recordings`（収録結果と生音声の確認）/ `daemon-realtest`（capture-daemonとserveのCLIでの実機検証）
 - 課題: GitHub issues
