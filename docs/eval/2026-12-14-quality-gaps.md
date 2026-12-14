@@ -9,7 +9,7 @@
 - 機種: Apple M4 Pro（`sysctl -n machdep.cpu.brand_string`）
 - OS: macOS 27.2.1（build 26B131）
 - 日時: 2026-12-14 12:23〜13:20（JST）
-- build: `make daemon`の署名つきrelease build。branch `feature/standalone-multilayer`、HEAD `49690a0`の上に、Q1の計測の追加（未commit）を載せたもの。本番の経路（`OfflineSpeakerDiarization.run`の既定の引数・認識・合成）は変えていない
+- build: `make daemon`の署名つきrelease build。branch `feature/standalone-multilayer`、HEAD `49690a0`の上に、Q1の計測の追加（commit `7500967`の内容）を載せたもの。本番の経路（`OfflineSpeakerDiarization.run`の既定の引数・認識・合成）は変えていない
 - locale: `ja-JP`。合成のmodel（Foundation Models）は使える状態（「合成のmodelが使えない」のlogは0件）。音は出ない（ファイルを流すだけ）
 
 ### コマンド（リポジトリのrootで、順に実行）
@@ -122,8 +122,30 @@ CER。平均（最小〜最大。5回が全て同じなら平均だけ）。
 - **L3とL2（用語集あり）**: `long`の`batch-L3`が平均0.1104（0.0195〜0.4253）と、回ごとに大きく揺れる（`live-L2`は0.0227で安定）。合成が当たった回は0.0195まで下がり、外れた回は0.4253まで悪化する。`quiet-voice`は用語集ありでL2・L3とも0になった
 - **無音のL0**: `silence`（-120dBFSのデジタル無音）のL0は約8.7秒（8710〜8722ms）で、空でない暫定文が1回届く。一方、-60dBFS・-50dBFSの部屋の雑音（`noise-60` / `noise-50`）は暫定文が0回でCERも0。この計測では、幻の暫定文が出るのはデジタル無音の時だけで、雑音では出ない。そのため、雑音のfixtureは暫定文を抑える閾値の下限を決める材料にならず、閾値は「無音（-120dBFS）より高く、小さな声（約-42dBFS）より低い」範囲のどこかに置くことになる
 - **小さな声**（`quiet-voice`、発話中のRMS -42dBFS）: L0は約1.7秒、CERはL1が0.0323で、声は拾えている。抑制の閾値は、この声（約-42dBFS）より低く、無音より高く置く必要がある
-- **proper-nouns**（0.5306）・**silence**（1.0）・**tech-terms**（L1 0.2333）は、用語集の有無によらず同じ（用語集がja-JPの認識に効かないため）
-- 時間: L0は0.5〜1.0秒、L1の確定の遅れは0.7〜3.0秒、L2の最初の結果は約9〜12秒（Dの組を待つ4秒 + 合成）、`long`のL2の最初の結果は約63秒（最初の合成が出るまで長い発話が確定しない）
+- **proper-nouns**（0.5306）と**silence**（1.0）は、用語集の有無によらず同じ。`tech-terms`のL1は、用語集なしは5回とも0.2333、用語集ありは0.2200（0.1667〜0.2333）で揺れた。ライブの認識には用語集を渡していない（ja-JPの`contextualStrings`が効かない）ので、この差は実行ごとの揺れで、用語集の効果ではない
+- 時間: L0は、発話のあるfixtureで0.5〜1.7秒（`quiet-voice`が1.7秒、`proper-nouns`が1.0秒）、デジタル無音の`silence`だけ8.7秒。L1の確定の遅れは0.7〜3.0秒（`silence`は負）、L2の最初の結果は約9〜12秒（Dの組を待つ4秒と合成）、`long`のL2の最初の結果は約63秒（最初の合成が出るまで長い発話が確定しない）
+
+### 話者分離: 推論を共有する経路と、1設定ずつの経路の一致
+
+`--diarize-variant default`を、`--diarize-isolated`（1設定ずつmodelの読み込みから）と、既定の共有（prepare 1回・cluster設定ごと）の両方で同じfixtureに回した（2026-12-14 13:3x、`7500967`に修正を足した木のrelease build）。DER・人数は全fixtureで一致した。実時間の倍率は、isolatedはmodelの読み込みを含み、共有は含まないので同じ意味ではない（共有の方が大きい値になる）。
+
+```
+.build/release/notetaked eval --diarize-variant default --diarize-isolated $CONV
+.build/release/notetaked eval --diarize-variant default $CONV
+```
+
+| fixture | isolated: DER | isolated: 人数 | isolated: 倍率 | 共有: DER | 共有: 人数 | 共有: 倍率 |
+|---|---|---|---|---|---|---|
+| conv-2-alternate | 0.0000 | 2/2 | 130.8 | 0.0000 | 2/2 | 155.8 |
+| conv-2-long | 0.0821 | 2/2 | 154.7 | 0.0821 | 2/2 | 179.9 |
+| conv-3-backchannel | 0.0876 | 3/3 | 143.5 | 0.0876 | 3/3 | 175.1 |
+| conv-4-meeting | 0.2576 | 4/4 | 146.9 | 0.2576 | 4/4 | 165.8 |
+| conv-3-holdout | 0.2056 | 2/3 | 135.5 | 0.2056 | 2/3 | 156.9 |
+| conv-3-wide | 0.1702 | 3/3 | 140.8 | 0.1702 | 3/3 | 162.6 |
+| mono-long | 0.0038 | 1/1 | 185.4 | 0.0038 | 1/1 | 207.9 |
+| mono-varied | 0.0000 | 1/1 | 140.9 | 0.0000 | 1/1 | 159.4 |
+
+区間そのものの一致は、実modelのXCTest（`OfflineSpeakerDiarizationTests.testSharedPrepareGivesTheSameTurnsAsRunForEachClusteringSetting`、conv-2-alternateで3通りの設定）が確かめる。
 
 ## 改修後
 

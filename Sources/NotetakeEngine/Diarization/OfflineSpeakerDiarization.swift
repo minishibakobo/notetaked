@@ -197,7 +197,10 @@ public enum OfflineSpeakerDiarization {
             guard prepared.minSegmentDuration == tuning.minSegmentDuration else {
                 throw OfflineDiarizationError.invalidConfiguration("minSegmentDurationが違う設定でprepareを共有できない")
             }
-            let manager = OfflineDiarizerManager(config: OfflineSpeakerDiarization.offlineConfig(tuning: tuning, speakers: speakers))
+            let config = OfflineSpeakerDiarization.offlineConfig(tuning: tuning, speakers: speakers)
+            // `prepare`だけが検証を通るので、2つ目以降の設定の不正な値（距離が範囲外など）も、isolatedと同じくここで弾く
+            try config.validate()
+            let manager = OfflineDiarizerManager(config: config)
             manager.initialize(models: models)
             do {
                 return OfflineSpeakerDiarization.output(of: try manager.cluster(prepared.value), tuning: tuning)

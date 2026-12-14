@@ -31,7 +31,7 @@ struct Eval: AsyncParsableCommand {
             `batch-L3-live`: 二段目へ、同じ音声を流したライブ（L1 / L2）の発話ごとの結果を反映した文のCER（反映の規則は`LiveAwareStageTwo`。今は規則が無く`batch-L3`と同じ値）。
             batchの時間の2列は `-`。
             `--repeat N`（N > 1）は、同じ測定をN回繰り返し、fixtureと層ごとに平均・最小・最大を出す。
-            タブ区切りで `<fixture>\\t<layer>\\t<回数>\\t<cer 平均 最小 最大>\\t<firstTextMS 平均 最小 最大>\\t<finalLagMS 平均 最小 最大>\\t<暫定文の数の平均>`。
+            タブ区切りで `<fixture>\\t<layer>\\t<回数>\\t<cer平均>\\t<cer最小>\\t<cer最大>\\t<firstTextMSの平均・最小・最大の3列>\\t<finalLagMSの平均・最小・最大の3列>\\t<暫定文の数の平均>`。
             合成は端末上のFoundation Models。使えなければ（Apple Intelligenceが無効）合成せず、L2 / L3はL1相当になる。
 
             WAVの隣に正解の話者区間`<name>.rttm`があれば、話者分離の`diarize:<設定>`の行を足す。

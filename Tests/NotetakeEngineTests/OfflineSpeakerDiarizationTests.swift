@@ -108,6 +108,55 @@ final class OfflineSpeakerDiarizationTests: XCTestCase {
         XCTAssertGreaterThan(result.realtimeFactor, 10, "\(result.realtimeFactor)倍")
     }
 
+    /// 推論を共有する`OfflineClusteringSession`（prepare 1回・cluster複数）が、1設定ずつ走らせる`run`と同じ区間を出す。
+    /// 探索（`notetaked eval`の既定）が共有経路を使うので、その値が単独で走らせた値と同じであることの根拠
+    func testSharedPrepareGivesTheSameTurnsAsRunForEachClusteringSetting() async throws {
+        let (source, _) = try writeRawPCM(wav: try fixtureURL("conv-2-alternate", "wav"))
+        var looser = DiarizerTuning.offlineTuned
+        looser.clusteringThreshold = 0.6
+        var given = DiarizerTuning.offlineTuned
+        given.clusteringThresholdWithSpeakers = 0.7
+        let settings: [(tuning: DiarizerTuning, speakers: Int?)] = [
+            (.offlineTuned, nil), (looser, nil), (given, 2),
+        ]
+        do {
+            let session = try await OfflineSpeakerDiarization.OfflineClusteringSession.make()
+            let preparedOrNil = try await session.prepare(source: source, tuning: .offlineTuned, progress: { _ in })
+            let prepared = try XCTUnwrap(preparedOrNil)
+            for setting in settings {
+                let isolated = try await OfflineSpeakerDiarization.run(
+                    source: source, speakers: setting.speakers, kind: .offline, tuning: setting.tuning, progress: { _ in })
+                let shared = try session.cluster(prepared, speakers: setting.speakers, tuning: setting.tuning)
+
+                XCTAssertFalse(isolated.turns.isEmpty)
+                XCTAssertEqual(shared.turns, isolated.turns, "threshold=\(setting.tuning.clusteringThreshold) speakers=\(String(describing: setting.speakers))")
+                XCTAssertEqual(Set(shared.centroids.keys), Set(isolated.centroids.keys))
+            }
+        } catch let error as DownloadError {
+            throw XCTSkip("話者分離のmodelを取得できない環境: \(error)")
+        } catch let error as URLError {
+            throw XCTSkip("話者分離のmodelを取得できない環境: \(error)")
+        }
+    }
+
+    func testSessionRejectsClusteringWithADifferentMinSegmentDurationOrAnInvalidThreshold() async throws {
+        let (source, _) = try writeRawPCM(wav: try fixtureURL("conv-2-alternate", "wav"))
+        do {
+            let session = try await OfflineSpeakerDiarization.OfflineClusteringSession.make()
+            let preparedOrNil = try await session.prepare(source: source, tuning: .offlineTuned, progress: { _ in })
+            let prepared = try XCTUnwrap(preparedOrNil)
+
+            XCTAssertThrowsError(try session.cluster(prepared, speakers: nil, tuning: .fluidAudioDefault))
+            var outOfRange = DiarizerTuning.offlineTuned
+            outOfRange.clusteringThreshold = 3
+            XCTAssertThrowsError(try session.cluster(prepared, speakers: nil, tuning: outOfRange))
+        } catch let error as DownloadError {
+            throw XCTSkip("話者分離のmodelを取得できない環境: \(error)")
+        } catch let error as URLError {
+            throw XCTSkip("話者分離のmodelを取得できない環境: \(error)")
+        }
+    }
+
     // MARK: - 調整値の写し方（モデル不要）
 
     func testDefaultTuningsLeaveTheClusteringConstraintsAtFluidAudioDefaults() {

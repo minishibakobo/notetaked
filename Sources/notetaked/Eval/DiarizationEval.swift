@@ -106,7 +106,7 @@ enum DiarizationEval {
         let source = try MappedPCMSampleSource(url: raw)
         let clock = ContinuousClock()
         let referenceCount = Set(reference.map(\.speaker)).count
-        var session: OfflineSpeakerDiarization.OfflineClusteringSession?
+        var existingSession: OfflineSpeakerDiarization.OfflineClusteringSession?
         var prepared: [Double: (value: OfflineSpeakerDiarization.OfflineClusteringSession.PreparedOffline?, seconds: Double)] = [:]
         var sortformer: (count: Int, seconds: Double)?
         var results: [Result] = []
@@ -116,8 +116,13 @@ enum DiarizationEval {
                 results.append(try await evaluate(variant: variant, wav: wav, reference: reference, computeUnits: computeUnits))
                 continue
             }
-            if session == nil { session = try await .make(computeUnits: computeUnits) }
-            guard let session else { throw CocoaError(.fileReadUnknown) }
+            let session: OfflineSpeakerDiarization.OfflineClusteringSession
+            if let existingSession {
+                session = existingSession
+            } else {
+                session = try await .make(computeUnits: computeUnits)
+                existingSession = session
+            }
             let key = variant.tuning.minSegmentDuration
             if prepared[key] == nil {
                 let preparedAt = clock.now

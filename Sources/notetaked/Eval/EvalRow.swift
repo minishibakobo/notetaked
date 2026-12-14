@@ -96,7 +96,7 @@ struct EvalSummaryRow: Codable, Equatable {
         }
     }
 
-    /// タブ区切りで`<fixture> <layer> <runs> <cer 平均 最小 最大> <firstTextMS 平均 最小 最大> <finalLagMS 平均 最小 最大> <暫定文の数の平均>`
+    /// タブ区切りで`fixture`・`layer`・`runs`、続けてcer・firstTextMS・finalLagMSそれぞれの平均・最小・最大の3列、最後に暫定文の数の平均
     static func render(_ rows: [EvalSummaryRow], json: Bool) throws -> String {
         if json {
             let encoder = JSONEncoder()
