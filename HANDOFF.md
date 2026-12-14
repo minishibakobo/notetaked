@@ -47,12 +47,18 @@
 
 | 層 | 内容 |
 |---|---|
-| L0 | 暫定。`SpeechTranscriber`の`.fastResults`の暫定結果と、`DictationTranscriber`の暫定結果。最初の文字までが約0.5〜1.0秒（改修前は約11.5秒） |
+| L0 | 暫定。`SpeechTranscriber`の`.fastResults`の暫定結果と、`DictationTranscriber`の暫定結果。最初の文字までが約0.5〜1.0秒（改修前は約11.5秒）。暫定文の時間範囲に重なる小片の音量（`AudioLevel.dbfs`）の最大が-70 dBFS以下なら出さない（`LiveLayerState.volatile`。音量を測れない時は出す。一度出した発話は静かになっても消さない。L1・合成の入力・Dの副候補は変えない） |
 | L1 | 確定。`SpeechTranscriber`の確定。時刻の正は`audioTimeRange` |
 | L2 | 端末上のLLM（Foundation Models、`.permissiveContentTransformations`）がS・Dの候補と用語集と直前の確定発話（合成後の文、最大5件）から作る合成。`FabricationGuard`（作りすぎ・削りすぎ検査）で不採用ならL1のまま。LLMの待ち行列は端末ごとに1本・直列・未処理の上限3（超えたら古いものから諦めL1）。mic収録の要求を優先する |
-| L3 | 収録後の確定。一段目は生音声全体の2系統の認識と話者分離（合成なし）、二段目はその候補の合成。MacもiPhoneも、停止・区切りの後に始まる。二段目の候補は`<prefix>.candidates.jsonl` |
+| L3 | 収録後の確定。一段目は生音声全体の2系統の認識と話者分離（合成なし）、二段目はその候補の合成。MacもiPhoneも、停止・区切りの後に始まる。二段目の候補は`<prefix>.candidates.jsonl`。二段目の合成が採用されない行は、対応するライブの文へ倒す（下） |
 
 - 発話の改訂は`timed.jsonl`の`revision` recordに残る（`layer`・合成後の`text`・`basis`・合成しなかった理由の`kept` / `keptDetail`）。Segmentの`layer`は既定L1で、取り込んだL3の確定はL3
+- **L3の倒し先（二段目の合成が採用されない時はライブの文）**: `StageTwoRunner`が合成の結果が出揃った後に、不採用（`.kept`で`unavailable`でない）の確定版を、対応するライブの文（L2の改訂があればその文、無ければL1）へ倒す（`keptDetail: "live"`）。照合は`StageTwoPlan`（Core・純関数。評価と同じ関数）。対応づけは、重なりが短い方の半分以上なら同じ発話とみなす（同じdevice・sourceだけ）
+  - 1対1・多対1（確定版1つに複数のライブの文）: ライブの文を開始順に連結して倒す。重なりの合計が確定版の半分未満、またはライブの文の合計の半分未満なら倒さない。ライブの文が隣の確定版に300msを超えて食い込む時は、L1のrunのうちその確定版に割り当たるものだけをつなぐ（runが無ければ倒さない）
+  - 1対多（ライブの1文が複数の確定版にまたがる）: ライブのL1の`runs`の時刻で、確定版の境界に沿って切り分け、不採用の行ごとに独立に自分の切れ端へ倒す。倒すのは、その行に重なるライブの文がこの1つだけで、切れ端が行の半分以上を覆う時だけ。採用された行・`unavailable`の行・runが全体と同じ範囲の時は倒さず、その行のrunは他の行へ動かさず捨てる
+  - 倒した文は合成の文脈（直前5件）には使わない（切り出しは結果が出揃ってから決まる）
+- **一括認識のDの組み方**（`DualBatchRecognizer.pair`）: 複数のSの句にまたがるDの句は、Dのrunを、runの時間の大半が入るSの句ごとに切り、各句に自分のrunだけの副候補を付ける。runが使えない時は、Dの8割以上が1つのSの句に収まる時だけ組にする。ライブの組（`CandidateAligner`の既定）は変えていない
+- **`timed.jsonl`の`seg`の任意の`runs`**: ライブのL1の`seg`に、`[{"text","start","end"}]`（壁時計のepoch ms）を持たせうる。値が無い時（旧形式・確定版・Speechがrunを返さない・1つでも壁時計に直せないrun）はkeyごと書かない。`SourceLane`が書く（Mac・iPhone・Watchで同じ経路）。容量の見積もりは約0.5〜0.8MB/時間（実測ではない）
 - iPhoneのライブも2系統（S・D）が既定で、遅れが溜まったら1系統へ降格する。Watchの収録は、ライブ処理を始める時に受け取り箱に3件以上溜まっていたら1系統で始める。L3は常に2系統
 - Apple Intelligenceが使えない端末では合成せず、L2はL1のまま（理由は`kept: unavailable`）。modelが後から使えるようになると、`.kept(.unavailable)`の発話はL3の二段目で合成し直す
 
@@ -78,11 +84,11 @@
 
 ### 計測の要約（改修前 → 改修後）
 
-詳細は`docs/eval/2026-12-11-after.md`（改修前の値は`2026-12-11-baseline.md`、話者分離は`2026-12-11-diarization.md`）。Macの値は`notetaked eval`（実Speech・実LLM）、iOSシミュレーターはSpeechが使えないので話者分離と固定の候補での合成だけ。**SpeechのCERはMacの値だけで、iPhone実機は未確認**。
+詳細は`docs/eval/2026-12-11-after.md`（改修前の値は`2026-12-11-baseline.md`、話者分離は`2026-12-11-diarization.md`）と、その後の品質の残り3件の`docs/eval/2026-12-14-quality-gaps.md`（先頭の「まとめ」に改修前後の表）。Macの値は`notetaked eval`（実Speech・実LLM）、iOSシミュレーターはSpeechが使えないので話者分離と固定の候補での合成だけ。**SpeechのCERはMacの値だけで、iPhone実機は未確認**。
 
-- **L0までの時間**: 11.5〜11.6秒 → 0.5〜1.0秒（silenceの無音への幻聴だけ8.7秒）。L1の確定の遅れも、longで10.7秒 → 1.1秒、短文で3.0〜6.7秒 → 1.9〜3.0秒
-- **CER**（用語集なし → あり）: L2 ≤ L1は全fixtureで満たした（longの用語集ありで0.0292 → 0.0227）。L3 ≤ L2は、用語集なしのlongだけ満たさない（L3 0.0422 > L2 0.0325）。L3は一括認識の値のままで、ライブのL1より認識が悪いため（合成の問題ではない）。用語集ありのlongはL3 0.0162。固有名詞（proper-nouns）のCER 0.53は変わらない（候補のどちらにも音が無い語は作らない）
-- **話者分離**（合成fixture7本）: 人数が合う本数は3/7 → 6/7、調整用4本の平均DERは0.153 → 0.107。検証用の1本は改善せず（3人が2人）。Macは実時間の約130〜190倍、iOSシミュレーターは約19〜27倍。人の声では未確認
+- **L0までの時間**: 11.5〜11.6秒 → 0.5〜1.0秒。L1の確定の遅れも、longで10.7秒 → 1.1秒、短文で3.0〜6.7秒 → 1.9〜3.0秒。デジタル無音（silence）の幻の暫定文は、8.7秒に1回出ていたのを、-70 dBFS以下で止めて0回にした（他のfixtureのL0は±10ms）
+- **CER**（`--repeat 10`、用語集なし → あり）: L2 ≤ L1は全fixtureで満たした。L3 ≤ L2は、longの用語集なし（L3 0.0276 < L2 0.0334）・tech-terms（L3 0.1667 < L2 0.22〜0.23）で満たし、**longの用語集ありだけ満たさない**（L3 0.0341 > L2 0.0227）。用語集ありのlongのL3は、改修前は0.0195〜0.4253と大きく揺れていた（Dの全文の重複）のが、重複なし・最大0.0487になった。固有名詞（proper-nouns）のCER 0.53は変わらない（候補のどちらにも音が無い語は作らない）
+- **話者分離**（合成fixture8本）: 人数が合う本数は7/8（`conv-3-holdout`の3人が2人のまま）、調整用4本の平均DERは0.107。2026-12-14に過統合の候補を測ったが、既定は変えなかった（`threshold=0.8,constrained=0,merge=0.62`が全8本で合うが幅0.01の1点で、検証用を見て選ぶことになるため）。Macは実時間の約130〜190倍、iOSシミュレーターは約19〜27倍。人の声では未確認
 - **合成**（iOSシミュレーター、固定の候補）: Foundation Modelsで動く。用語集の語をDの候補から選べ（CER 0.556 → 0）、候補に無い用語集の語は足さない
 
 ### 配置と署名
@@ -119,7 +125,7 @@
 - **Bash sandboxでは**git push・`gh`の資格情報が読めない（sandboxを無効にして実行。`~/.gitconfig`が読めない時は`GIT_CONFIG_GLOBAL=/dev/null`）。`make verify`はDerivedDataにpackageが無い初回だけsandbox内で止まりうる（sandbox外で実行）
 - **音を出す実機テストは避ける**（イヤホンへ流れ続けるため）。確定の検証は`.claude/skills/daemon-realtest/scripts/silent-finalize.py`で生音声を作ってserveで確定させる。`say`をスピーカーから出してもmicは約-60 dBFSで認識されない
 - **蓋を閉じている間は内蔵micがゼロ音声になる**ので、赤の「音声がゼロです」にはならず蓋の情報表示になる（判定は単体テスト済み）
-- **mac appの起動は`open /Applications/Notetake.app`**（binary直起動はUIが壊れる）。収録の操作と状態の確認は`notetaked ctl <start|stop|rotate|panel|status>`（`.claude/skills/mac-app/scripts/ntctl.sh`。appのUnix domain socket（`state/control.sock`、0600、peerのuidを確認）へ送りフォーカスを取らない。Distributed Notificationは放送で観測されるため使わない。実機未確認）。メニューの自動操作は`.claude/skills/mac-app`（メニュー項目の文字列に依存。メニューの文言を変えるときはskillも直す）。メニューは「収録開始」「収録停止」、ライブパネルは「セッション開始」「セッション終了」で食い違ったまま（`MenuContent.swift` / `LivePanelView.swift`）
+- **mac appの起動は`open /Applications/Notetake.app`**（binary直起動はUIが壊れる）。収録の操作と状態の確認は`notetaked ctl <start|stop|rotate|panel|status>`（`.claude/skills/mac-app/scripts/ntctl.sh`。appのUnix domain socket（`state/control.sock`、0600、peerのuidを確認）へ送りフォーカスを取らない。Distributed Notificationは放送で観測されるため使わない。2026-12-14にMacの実機で`start` / `stop` / `rotate` / `panel` / `status`を確認済み）。メニューの自動操作は`.claude/skills/mac-app`（メニュー項目の文字列に依存。メニューの文言を変えるときはskillも直す）。メニューは「収録開始」「収録停止」、ライブパネルは「セッション開始」「セッション終了」で食い違ったまま（`MenuContent.swift` / `LivePanelView.swift`）
 - 開発機はApple M4 ProとMacBook Air M3。Foundation Models（`polish`）はApple Intelligence有効なMacで動き、sessionあたり4096 token（`--max-characters`でchunkを小さくできる）
 - 状態ファイル（`~/Library/Application Support/Notetake/state/`）で今使うのは`process.heartbeat`・`capture-desired.json`・`capture-actual.json`・`capture-daemon.lock`。`capture-command.json`・`capture-event.json`・`capture.heartbeat`・`current-session.json`と`.tmp-`を含む一時ファイルは、どのprocessも読まないので手で消してよい
 - 内蔵マイク+スピーカーで`--source both`収録すると、スピーカーの音をマイクが拾い、system音声とほぼ同じ内容がmic側にも別発話として二重に載る。同一Mac上のmic / system segは統合しない設計（`Reconciler`の同一deviceは統合しないガード）で、アプリ内`polish`も要約しない設計のため解消しない。**アプリ側で重複排除しない**（userの判断）。回避: ヘッドホン（AirPods等）をマイクにする、または`final.md`を外部の汎用AIへ渡して整形してもらう
@@ -134,20 +140,36 @@
 
 ## 未確認・既知の問題
 
+### 実機で確かめたこと（2026-12-14、Mac）
+
+Mac appを`make install-app`で入れ直し、実機のMacで確かめた。
+
+- `rotate`の2連打（収録の記録が混ざらない）
+- 停止の即時性（`stop`の直後にcapture-daemonが止まる）
+- serveを`kill -9`した後の収録の再開（resume）
+- capture-daemonを`kill -9`した後の回復
+- serveでのL3の二段目
+- 新しい収録の最初の発話が、ライブパネルに表示されること
+- `notetaked ctl`の`start` / `stop` / `rotate` / `panel` / `status`
+
 ### 実機で未確認
 
-**今回の改修（多層・端末ごとに完結）の分は、どれも実機で動かしていない**（確かめたのは、コンパイルと、Macの`swift test`・`notetaked eval`・iOSシミュレーターのtestだけ）。
+**iPhone・Watchの分は、どれも実機で動かしていない。Macは上の「実機で確かめたこと」以外が未確認**（確かめたのは、コンパイルと、Macの`swift test`・`notetaked eval`・iOSシミュレーターのtestだけのものを含む）。
+
+- **今回の品質改修（2026-12-14）の分**:
+  - Speechが返す`runs`（run単位の時刻）が、実Speechの実収録で壁時計へ正しく直ること（`LivePieceLocator`）。`timed.jsonl`の大きさが見積もり（約0.5〜0.8MB/時間）に収まること
+  - L0の抑制（-70 dBFS以下）が、静かな部屋（-60〜-70 dBFS）の実機で、幻の暫定文を止めつつ小さな声を止めないこと。閾値は実収録3456件の`level_dbfs`（無音以外は最低-64.9）とfixtureから決めた
+  - L3のライブの文への倒し先（1対1・多対1・1対多）が、2 source（mic + system）やWatchを含む実収録で働くこと。評価fixtureは息継ぎの無い連続の読み上げで、無音で区切られる実際の会議音声での動きを見ていない
 
 - **Mac**:
   - 実マイク・system音声での、ライブの3層（L0→L1→L2）の通し。`notetaked eval`は音声ファイルを実時間で流す測定で、収録の通しではない
   - 設定Windowの用語集の操作（1行1語の入力・保存・保存後の`serve`への反映、読めない`glossary.json`のとき上書きしないこと）
-  - 実収録の停止後に、L3の二段目（合成・`candidates.jsonl`）がserveで動くこと、用語集の保存後、次の収録から反映されること
-  - 新しい収録の最初の発話が、Macのライブ表示から落ちないこと（`.status`は`prepareRecording`が、結果の受け取り（`beginLive`）より先に送る。受け取りの前の出来事が順に残ることは`LiveRecordingSession`と`SerialWork`のテストで固めた。`ServeSession`の順序は下の項）
+  - 用語集の保存後、次の収録からL3の二段目へ反映されること（設定Windowでの確認はuserが後回しにした）
   - **ライブを共通の部品（`LiveRecordingSession`・`SourceLane`の`tail`）へ移した**分。実機（実収録・実daemon）では動かしていない。確かめること:
     - 2 source（mic + system）の同時収録で、発話がsourceごとに正しい名前・機器で`timed.jsonl`に入ること
-    - resume（serveを強制終了して再起動した時の収録の再開）。`timed.jsonl`の`seq`が続き、`session` / `device`が二重にならないこと。収録の記録（`timed.jsonl`）を作る前に落ちた場合も、取り込みが止まらず新しく始まること
-    - `rotate`の連打で、収録の記録が混ざらないこと。旧収録の最後の発話が旧prefixで届くこと
-    - 停止の即時性（`stop`の直後にcapture-daemonが止まり、`.status(recording:false)`が出る）と、最後の数秒の発話が出ること。`daemon-realtest`で、強制終了からの回復と消灯中のsystem音声の取り込みが変わらないこと
+    - resume（serveの強制終了後の再開）の`timed.jsonl`の細部: `seq`が続き、`session` / `device`が二重にならないこと。収録の記録を作る前に落ちた場合も、取り込みが止まらず新しく始まること（再開そのものは確認済み）
+    - `rotate`の連打で、旧収録の最後の発話が旧prefixで届くこと（連打そのものは確認済み）
+    - 停止の後の、最後の数秒の発話が出ること。`daemon-realtest`の、消灯中のsystem音声の取り込みが変わらないこと
   - 区切りの後、新しい収録のライブ表示の始まりが、旧収録の`finish`（最大約5秒）を待つ。音声は先頭から読むので欠けない。遅れの大きさは実機で見る
   - 閉じる時の待ちは、停止の始めから合計5秒。laneの出し切り（最後の発話の確定）は切らず、残りの時間で合成を待つ。出し切りが長いと最後の発話がL1のまま閉じやすくなる（L3の二段目が合成し直す）。出し切りにかかる時間は実機で見る（iPhoneも同じ）
   - `ServeSession`の順序（停止・区切り・再開・終了・開始の失敗・望む停止の再試行・確定し直しの拒否）は、偽の部品を差し込んだ`ServeSessionOrderTests`で固めた。実機（実daemon・実Speech）では動かしていない。順序の部品（`SerialWork`・`ServeLiveBridge`・`ServeResume`）にも別にテストがある
@@ -193,9 +215,10 @@
 - **Macの整形（`notetaked polish`）はserveの`FusionService`（`FusionGate`）の外**。別processで起動するので、収録中に押すとライブの合成とmodelを同時に呼ぶ（iPhoneは同じ`FusionService`を通し、合成と同じ`SystemLanguageModel`（`.permissiveContentTransformations`）で整形する。Macの`polish`は既定のmodel）
 - **生音声は7日で消える**（iPhone。確定が済んだものを起動時に消す）。確定し直し（人数を指定した話者分離のやり直し）ができるのは、生音声がある間だけ。Macの生音声は`$TMPDIR/notetake-capture/`でOS任せ
 - **合成は端末ごとに1本の待ち行列で、未処理の上限は3**。超えると古い発話の合成を諦めてL1のままにする。停止・区切りでは、閉じる操作の開始（laneの出し切りを含む）から最大5秒で合成の残りを待ち切り、間に合わなかった分はL1のまま閉じる（L3の二段目が合成し直す）
-- L3が一括認識した文は、ライブのL1より悪いことがある（longの用語集なしで、L3 0.0390〜0.0422 > L1 0.0292〜0.0325）。二段目の合成は、候補に無い内容を足さないので、一括認識の誤りを直せない時がある
-- 無音・雑音への幻聴（「あ」など）はL1に残る。合成は1文字以下の候補を呼ばず（`kept(skipped)`）、幻聴を語に育てない
-- 話者分離: 合成fixtureでも、3人の会話が2人にまとまる（検証用`conv-3-holdout`）、長い発話の途中の約4秒が「発話なし」と見なされる取りこぼしが残る。調整の幅は狭い（`docs/eval/2026-12-11-diarization.md`）
+- **longの用語集ありは、L3がL2より悪い**（`--repeat 10`でL3 0.0341 > L2 0.0227、差は約4文字）。二段目の合成が採用された行の出力が回ごとに揺れる（0.0260〜0.0487）ためで、倒し先は不採用の行にしか働かない。L3が一括認識した文は、ライブのL1より悪いことがあり、二段目の合成は候補に無い内容を足さないので一括認識の誤りを直せない時もある
+- 合成後のL3の文で、句の境界の語（「ます」など）が隣の句の語尾と2〜3文字重なることがある（Dのrunを句ごとに切る時、境界をまたぐ語が切れ端の先頭に入る）
+- 無音・雑音への幻聴（「あ」など）は**L1に残る**（デジタル無音で確認。止めたのはL0の暫定文だけ）。合成は1文字以下の候補を呼ばず（`kept(skipped)`）、幻聴を語に育てない
+- 話者分離: 合成fixtureでも、3人の会話が2人にまとまる（検証用`conv-3-holdout`。**既定は変えていない**）、長い発話の途中の約4秒が「発話なし」と見なされる取りこぼしが残る。調整の幅は狭い（`docs/eval/2026-12-11-diarization.md`）。2026-12-14の測定（`docs/eval/2026-12-14-quality-gaps.md`）で、併合の閾値0.62（`threshold=0.8,constrained=0,merge=0.62`）は全8本で人数が合うが、幅0.01の1点（0.61は検証用、0.63は調整用が外れる）なので採らなかった。別の声の型・人の声の検証用が要る
 - iPhone: 確定の再試行タイマーが無い（次の起動か前面化の回復、または手動の確定し直しで続きから行く）。生音声を書けないbufferは文字起こしにも流さないので、ディスクが満杯だとライブも止まる（画面にエラーを出す）。Watchの収録の細かい制限は`docs/ios-watch.md`
 - Macの収録中、改訂の再送が書き込み中断と重なると、L1の表示のままの発話が1件出うる（記録は正しい）
 
@@ -221,7 +244,7 @@
 急ぎのものは無い。
 
 1. **iPhone / Watchを入れ直せる時**: `docs/ios-watch.md`に従って入れ、上の「実機で未確認」を順に確かめる。入れ直すにはXcodeへのアカウントログインが要る（userは当面しない決定）
-2. **Macの新しい版を`make install-app`で置く時**（userの収録中でない時に、了承を得て）: 実マイク・system音声のライブの3層と、設定Windowの用語集を確かめる
+2. **userが画面の前にいる時**: 設定Windowの用語集（入力・保存・次の収録への反映。userが後回しにした）と、実マイク・system音声のライブの3層、静かな部屋でのL0の抑制を確かめる。Macの版を入れ替える時は、userの収録中でない時に了承を得て`make install-app`
 3. **userの日頃の利用から**: 話者分離の過分割・過統合、合成の誤選択、再ログイン後の自動起動の問い合わせを受ける。Watchの電池・中断・連続録音は`docs/ios-watch.md`
 4. **Web版の構想**（issueは未作成、設計もspecも無い）: Googleログイン必須、データはGoogle Driveを正（ローカルはバッファ）、認可はGoogle OAuthでkeychain等の秘匿保存は使わずログインの都度取得、フロントはPicoRuby:wasmで完結、許可するアカウント（任意のGoogleか特定のWorkspaceドメインか）はサーバー起動時の設定で固定。まず、トークンをメモリ上のみで扱うOAuth（Authorization Code + PKCE等）、PicoRuby wasmからのHTTPS / fetch、Drive REST APIのscopeを調査する
 5. 次に落ちたserveがあれば、`~/Library/Logs/Notetake/serve.log`から終了理由を見る
