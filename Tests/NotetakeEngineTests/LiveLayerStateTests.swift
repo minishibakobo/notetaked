@@ -4,6 +4,15 @@ import XCTest
 @testable import NotetakeEngine
 
 final class LiveLayerStateTests: XCTestCase {
+    /// 1秒の小片をdBFSの並びで作る履歴
+    private func levels(_ dbfs: [Double]) -> ChunkLevels {
+        var levels = ChunkLevels()
+        for (index, value) in dbfs.enumerated() {
+            levels.append(startMS: Int64(index) * 1_000, endMS: Int64(index + 1) * 1_000, dbfs: value)
+        }
+        return levels
+    }
+
     private func piece(_ text: String, _ start: Int64, _ end: Int64, final: Bool) -> TranscriptPiece {
         TranscriptPiece(text: text, startMS: start, endMS: end, confidence: nil, isFinal: final)
     }
@@ -100,6 +109,76 @@ final class LiveLayerStateTests: XCTestCase {
 
         XCTAssertEqual(drained.map(\.primary.text), ["一つ目", "二つ目"])
         XCTAssertEqual(readies(state.drain()).count, 0)
+    }
+
+    func testVolatileOverSpanAtOrBelowTheFloorIsNotShown() {
+        var state = LiveLayerState(primaryWaitMS: 4_000)
+        let silent = levels([-120, -120, LiveLayerState.silenceFloorDBFS])
+
+        let fromSpeech = state.speech(piece("幻", 0, 3_000, final: false), nowMS: 0, levels: silent)
+        let fromDictation = state.dictation(piece("幻", 0, 3_000, final: false), nowMS: 10, levels: silent)
+
+        XCTAssertEqual(volatileTexts(fromSpeech), [])
+        XCTAssertEqual(volatileTexts(fromDictation), [])
+    }
+
+    func testVolatileIsShownWhenAnyChunkInTheSpanIsAboveTheFloor() {
+        var state = LiveLayerState(primaryWaitMS: 4_000)
+        let voiced = levels([-120, -42, -120])
+
+        let outputs = state.speech(piece("声", 0, 3_000, final: false), nowMS: 0, levels: voiced)
+
+        XCTAssertEqual(volatileTexts(outputs), ["声"])
+    }
+
+    func testVolatileIsShownWhenThereIsNoLevelForTheSpan() {
+        var state = LiveLayerState(primaryWaitMS: 4_000)
+
+        let outputs = state.speech(piece("音量なし", 0, 1_000, final: false), nowMS: 0, levels: ChunkLevels())
+
+        XCTAssertEqual(volatileTexts(outputs), ["音量なし"])
+    }
+
+    func testShownVolatileIsNotRetractedWhenTheUtteranceGoesQuiet() {
+        var state = LiveLayerState(primaryWaitMS: 4_000)
+        _ = state.speech(piece("話し", 0, 1_000, final: false), nowMS: 0, levels: levels([-40]))
+
+        let quiet = levels([-40, -120, -120])
+        let grown = state.speech(piece("話しています", 0, 3_000, final: false), nowMS: 10, levels: quiet)
+
+        XCTAssertEqual(volatileTexts(grown), ["話しています"])
+    }
+
+    func testHysteresisEndsAtFinalSoNextSilentUtteranceIsHidden() {
+        var state = LiveLayerState(primaryWaitMS: 4_000)
+        _ = state.speech(piece("話し", 0, 1_000, final: false), nowMS: 0, levels: levels([-40]))
+        _ = state.speech(piece("話した", 0, 1_000, final: true), nowMS: 10, levels: levels([-40]))
+
+        let silent = levels([-40, -120, -120, -120])
+        let next = state.speech(piece("幻", 2_000, 4_000, final: false), nowMS: 20, levels: silent)
+
+        XCTAssertEqual(volatileTexts(next), [])
+    }
+
+    func testSuppressedVolatileDoesNotAffectFinalAndCandidates() {
+        var state = LiveLayerState(primaryWaitMS: 0)
+        let silent = levels([-120, -120])
+        _ = state.speech(piece("幻", 0, 2_000, final: false), nowMS: 0, levels: silent)
+
+        let outputs = state.speech(piece("幻の確定", 0, 2_000, final: true), nowMS: 10, levels: silent)
+
+        guard case .primary(_, let candidate, _) = outputs.first else { return XCTFail("primaryが先頭に出る: \(outputs)") }
+        XCTAssertEqual(candidate.text, "幻の確定")
+        XCTAssertEqual(readies(outputs).count, 1)
+    }
+
+    func testChunkLevelsKeepOnlyTheRecentWindow() {
+        var history = ChunkLevels()
+        history.append(startMS: 0, endMS: 1_000, dbfs: -20)
+        history.append(startMS: 200_000, endMS: 201_000, dbfs: -90)
+
+        XCTAssertNil(history.maxDBFS(fromMS: 0, toMS: 1_000))
+        XCTAssertEqual(history.maxDBFS(fromMS: 200_000, toMS: 201_000), -90)
     }
 
     func testEmptyTextProducesNothing() {

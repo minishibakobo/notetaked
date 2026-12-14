@@ -28,6 +28,7 @@ public actor DualLiveRecognizer {
     private var consumers: [Task<Void, Never>] = []
     private var tickTask: Task<Void, Never>?
     private var fedEndMS: Int64 = 0
+    private var levels = ChunkLevels()
     private var closed = false
 
     /// - Parameter glossary: 認識には渡さない（ja-JPの`contextualStrings`が効かないため）。合成のpromptで使う
@@ -133,7 +134,11 @@ public actor DualLiveRecognizer {
     public func feed(_ buffer: sending AVAudioPCMBuffer, at sampleTime: AVAudioFramePosition) async {
         guard !closed else { return }
         let rate = inputFormat.sampleRate
+        let fedStartMS = Int64((Double(sampleTime) / rate * 1000).rounded())
         fedEndMS = Int64((Double(sampleTime + AVAudioFramePosition(buffer.frameLength)) / rate * 1000).rounded())
+        if buffer.frameLength > 0 {
+            levels.append(startMS: fedStartMS, endMS: fedEndMS, dbfs: AudioLevel.dbfs(buffer))
+        }
         if let dictation {
             do {
                 let copy = try Self.copy(of: buffer)
@@ -184,7 +189,7 @@ public actor DualLiveRecognizer {
 
     private func receiveSpeech(_ piece: TranscriptPiece) async {
         let now = nowMS()
-        emit(state.speech(piece, nowMS: now))
+        emit(state.speech(piece, nowMS: now, levels: levels))
         if speechJudge.observe(fedEndMS: fedEndMS, resultEndMS: piece.endMS, nowMS: now) {
             await degrade(reason: "Sの認識が音声から\(speechJudge.thresholdMS / 1000)秒以上遅れた状態が\(speechJudge.holdMS / 1000)秒続いた")
         }
@@ -193,7 +198,7 @@ public actor DualLiveRecognizer {
     private func receiveDictation(_ piece: TranscriptPiece) async {
         guard dictation != nil else { return }
         let now = nowMS()
-        emit(state.dictation(piece, nowMS: now))
+        emit(state.dictation(piece, nowMS: now, levels: levels))
         if dictationJudge.observe(fedEndMS: fedEndMS, resultEndMS: piece.endMS, nowMS: now) {
             await degrade(reason: "Dの認識が音声から\(dictationJudge.thresholdMS / 1000)秒以上遅れた状態が\(dictationJudge.holdMS / 1000)秒続いた")
         }

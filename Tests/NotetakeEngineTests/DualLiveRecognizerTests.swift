@@ -127,9 +127,12 @@ final class DualLiveRecognizerTests: XCTestCase {
         return Rig(transcriber: transcriber, speech: speech, dictation: dictation, clock: clock, collector: collector)
     }
 
-    private static func makeBuffer(frames: Int) -> sending AVAudioPCMBuffer {
+    private static func makeBuffer(frames: Int, amplitude: Float = 0) -> sending AVAudioPCMBuffer {
         let buffer = AVAudioPCMBuffer(pcmFormat: ScriptedRecognizer.format, frameCapacity: AVAudioFrameCount(frames))!
         buffer.frameLength = AVAudioFrameCount(frames)
+        if amplitude != 0, let channel = buffer.floatChannelData?[0] {
+            for index in 0..<frames { channel[index] = amplitude }
+        }
         return buffer
     }
 
@@ -206,6 +209,38 @@ final class DualLiveRecognizerTests: XCTestCase {
         XCTAssertEqual(readies.first?.secondaries.count, 0)
         let mode = await rig.transcriber.activeMode()
         XCTAssertEqual(mode, .single)
+        try await rig.transcriber.finish()
+    }
+
+    func testVolatileOverDigitalSilenceIsNotShownAndLoudAudioShowsIt() async throws {
+        let rig = try await makeRig(dual: false)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000), at: 0)
+        await rig.speech.emit("幻の文", 0, 1_000, final: false)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000, amplitude: 0.1), at: 16_000)
+        await rig.speech.emit("本物の声", 1_000, 2_000, final: false)
+
+        let shown = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+
+        XCTAssertTrue(shown)
+        let volatile = await rig.collector.volatileTexts
+        XCTAssertEqual(volatile, ["本物の声"])
+        try await rig.transcriber.finish()
+    }
+
+    func testFinalOverDigitalSilenceIsStillEmitted() async throws {
+        let rig = try await makeRig(dual: false)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000), at: 0)
+
+        await rig.speech.emit("確定は消さない", 0, 1_000, final: true)
+
+        let ready = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .candidatesReady = $0 { true } else { false } }
+        }
+        XCTAssertTrue(ready)
+        let primaries = await rig.collector.primaryCount
+        XCTAssertEqual(primaries, 1)
         try await rig.transcriber.finish()
     }
 

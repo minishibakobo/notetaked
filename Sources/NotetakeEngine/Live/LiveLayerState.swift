@@ -7,28 +7,39 @@ struct LiveLayerState: Sendable {
     /// `finish()`で待ちを残さず出し切るための「十分先の時刻」。足し算で溢れない大きさにする
     private static let endOfTimeMS = Int64.max / 4
 
+    /// これ以下の音しか無い範囲の暫定文は出さない。無音（デジタル無音は-120）に認識が出す幻の文を、L0へ出さないため。
+    /// 実収録の発話ごとのRMSは最小でも-65 dBFS台（これ以下は-120の無音の発話だけ）、雑音の-60 / -50 dBFSは暫定文が出ないので、その下に置く。根拠は`docs/eval/2026-12-14-quality-gaps.md`のQ3
+    static let silenceFloorDBFS = -70.0
+
     private var aligner: CandidateAligner
     /// Sが確定した範囲の終わり。Dの古い暫定でL0の表示が巻き戻らないようにする
     private var finalizedEndMS = Int64.min
+    /// 出した暫定文の終わり。確定で巻き戻す。その発話の暫定文は、後で静かになっても消さない（途中から小さくなる声を切らない）
+    private var shownVolatileEndMS = Int64.min
 
     /// Dが無い`.single`は待っても組が増えないので、待たずに出す
     init(primaryWaitMS: Int64) {
         aligner = CandidateAligner(primaryWaitMS: primaryWaitMS)
     }
 
-    mutating func speech(_ piece: TranscriptPiece, nowMS: Int64) -> [LiveLayerOutput] {
+    mutating func speech(
+        _ piece: TranscriptPiece, nowMS: Int64, levels: ChunkLevels = ChunkLevels()
+    ) -> [LiveLayerOutput] {
         guard !piece.text.isEmpty else { return due(nowMS: nowMS) }
         if !piece.isFinal {
-            return volatile(piece) + due(nowMS: nowMS)
+            return volatile(piece, levels: levels) + due(nowMS: nowMS)
         }
         finalizedEndMS = max(finalizedEndMS, piece.endMS)
+        shownVolatileEndMS = Int64.min
         let candidate = Self.candidate(from: piece, engine: .speech)
         let id = UUID()
         aligner.addPrimary(candidate, id: id, nowMS: nowMS)
         return [.primary(id: id, candidate: candidate, runs: piece.runs)] + due(nowMS: nowMS)
     }
 
-    mutating func dictation(_ piece: TranscriptPiece, nowMS: Int64) -> [LiveLayerOutput] {
+    mutating func dictation(
+        _ piece: TranscriptPiece, nowMS: Int64, levels: ChunkLevels = ChunkLevels()
+    ) -> [LiveLayerOutput] {
         guard !piece.text.isEmpty else { return due(nowMS: nowMS) }
         let candidate = Self.candidate(from: piece, engine: .dictation)
         if piece.isFinal {
@@ -36,7 +47,7 @@ struct LiveLayerState: Sendable {
             return due(nowMS: nowMS)
         }
         aligner.updateSecondaryVolatile(candidate)
-        return volatile(piece) + due(nowMS: nowMS)
+        return volatile(piece, levels: levels) + due(nowMS: nowMS)
     }
 
     /// Dが使えなくなった。組が増えないので、待っていたprimaryも待たずに出す
@@ -54,8 +65,18 @@ struct LiveLayerState: Sendable {
         due(nowMS: Self.endOfTimeMS)
     }
 
-    private func volatile(_ piece: TranscriptPiece) -> [LiveLayerOutput] {
-        piece.endMS > finalizedEndMS ? [.volatile(text: piece.text)] : []
+    /// 履歴に音が無い範囲（履歴が無い・範囲が合わない）は止めない。音量を測れない時に文を落とす側へ倒さないため
+    private mutating func volatile(_ piece: TranscriptPiece, levels: ChunkLevels) -> [LiveLayerOutput] {
+        guard piece.endMS > finalizedEndMS else { return [] }
+        let continuesShown = piece.startMS < shownVolatileEndMS
+        if !continuesShown,
+            let peak = levels.maxDBFS(fromMS: max(piece.startMS, finalizedEndMS), toMS: piece.endMS),
+            peak <= Self.silenceFloorDBFS
+        {
+            return []
+        }
+        shownVolatileEndMS = max(shownVolatileEndMS, piece.endMS)
+        return [.volatile(text: piece.text)]
     }
 
     private mutating func due(nowMS: Int64) -> [LiveLayerOutput] {
