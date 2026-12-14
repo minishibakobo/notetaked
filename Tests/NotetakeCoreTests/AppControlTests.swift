@@ -2,47 +2,67 @@ import Foundation
 import Testing
 @testable import NotetakeCore
 
-private let token = "0123456789abcdef"
-
-@Test func appControlCommandReadsTheFourCommandsWithTheRightToken() {
+@Test func appControlCommandReadsTheFourCommands() {
     for command in AppControlCommand.allCases {
-        #expect(AppControlCommand(message: command.message(token: token), token: token) == command)
+        #expect(AppControlCommand(line: command.rawValue) == command)
     }
     #expect(AppControlCommand.allCases.count == 4)
-    #expect(AppControlCommand.start.message(token: token) == "start:0123456789abcdef")
 }
 
-@Test func appControlCommandRejectsAWrongOrMissingToken() {
-    #expect(AppControlCommand(message: "start:fedcba9876543210", token: token) == nil)
-    #expect(AppControlCommand(message: "start:0123456789abcde", token: token) == nil)
-    #expect(AppControlCommand(message: "start:0123456789abcdef0", token: token) == nil)
-    #expect(AppControlCommand(message: "start:", token: token) == nil)
-    #expect(AppControlCommand(message: "start", token: token) == nil)
+@Test func appControlCommandIgnoresSurroundingWhitespaceAndLineEndings() {
+    #expect(AppControlCommand(line: "start\n") == .start)
+    #expect(AppControlCommand(line: "start\r\n") == .start)
+    #expect(AppControlCommand(line: "  stop \t") == .stop)
+    #expect(AppControlCommand(line: "rotate\r") == .rotate)
 }
 
-@Test func appControlCommandRejectsUnknownEmptyOrMissingMessages() {
-    #expect(AppControlCommand(message: "status:\(token)", token: token) == nil)
-    #expect(AppControlCommand(message: "Start:\(token)", token: token) == nil)
-    #expect(AppControlCommand(message: ":\(token)", token: token) == nil)
-    #expect(AppControlCommand(message: "", token: token) == nil)
-    #expect(AppControlCommand(message: nil, token: token) == nil)
+@Test func appControlCommandRejectsUnknownEmptyOrNonExactLines() {
+    #expect(AppControlCommand(line: "status") == nil)
+    #expect(AppControlCommand(line: "Start") == nil)
+    #expect(AppControlCommand(line: "START") == nil)
+    #expect(AppControlCommand(line: "") == nil)
+    #expect(AppControlCommand(line: " \r\n") == nil)
+    #expect(AppControlCommand(line: "start stop") == nil)
+    #expect(AppControlCommand(line: "start\nstop") == nil)
+    #expect(AppControlCommand(line: "start:token") == nil)
+    #expect(AppControlCommand(line: "star") == nil)
 }
 
-@Test func appControlCommandRejectsExtraColons() {
-    #expect(AppControlCommand(message: "start:\(token):x", token: token) == nil)
-    #expect(AppControlCommand(message: "start::\(token)", token: token) == nil)
-    #expect(AppControlCommand(message: "start:x:\(token)", token: token) == nil)
+@Test func appControlCommandRejectsAnOversizedLineEvenIfItTrimsToACommand() {
+    let atLimit = "start" + String(repeating: " ", count: AppControlCommand.maxLineBytes - 5)
+    #expect(AppControlCommand(line: atLimit) == .start)
+    #expect(AppControlCommand(line: atLimit + " ") == nil)
+    #expect(AppControlCommand(line: String(repeating: "a", count: 10_000)) == nil)
 }
 
-@Test func appControlRejectionLabelQuotesTruncatesAndNeverIncludesTheToken() {
-    #expect(AppControlCommand.rejectionLabel(message: "bogus:\(token)") == "\"bogus\"")
-    #expect(AppControlCommand.rejectionLabel(message: nil) == "(文字列でない)")
-    let noisy = String(repeating: "a", count: 100) + "\nfake line:\(token)"
-    let label = AppControlCommand.rejectionLabel(message: noisy)
+@Test func appControlRejectionLabelQuotesAndTruncates() {
+    #expect(AppControlCommand.rejectionLabel(line: "bogus") == "\"bogus\"")
+    let noisy = String(repeating: "a", count: 100) + "\nfake line"
+    let label = AppControlCommand.rejectionLabel(line: noisy)
     #expect(label == "\"" + String(repeating: "a", count: 32) + "\"")
     #expect(!label.contains("\n"))
-    #expect(!AppControlCommand.rejectionLabel(message: "x\ny:\(token)").contains(token))
-    #expect(AppControlCommand.rejectionLabel(message: "x\ny:\(token)") == "\"x\\ny\"")
+    #expect(AppControlCommand.rejectionLabel(line: "x\ny") == "\"x\\ny\"")
+}
+
+@Test func appControlRejectionLabelCapsACombiningMarkRunThatIsOneCharacter() {
+    let run = "a" + String(repeating: "\u{0301}", count: 100_000)
+    #expect(run.count == 1)
+    let label = AppControlCommand.rejectionLabel(line: run)
+    #expect(label.utf8.count < 300)
+}
+
+@Test func appControlReplyIsOneLineAndReadsBack() {
+    #expect(AppControlReply.ok.line == "ok")
+    #expect(AppControlReply.unknownCommand.line == "rejected: unknown command")
+    #expect(AppControlReply.lineTooLong.line == "rejected: line too long")
+    #expect(AppControlReply.notAllowedNow.line == "rejected: not allowed in the current state")
+    for reply in [AppControlReply.ok, .unknownCommand, .lineTooLong, .notAllowedNow] {
+        #expect(!reply.line.contains("\n"))
+        #expect(AppControlReply(line: reply.line + "\n") == reply)
+    }
+    #expect(AppControlReply(line: "") == nil)
+    #expect(AppControlReply(line: "okay") == nil)
+    #expect(AppControlReply(line: "rejected:") == nil)
 }
 
 @Test func appControlCommandsFollowTheMenuEnableConditions() {
@@ -62,30 +82,6 @@ private let token = "0123456789abcdef"
     #expect(!AppControlCommand.start.isAccepted(by: controls(isRecording: false, hasOutputDirectory: false)))
     #expect(AppControlCommand.panel.isAccepted(by: idle))
     #expect(AppControlCommand.panel.isAccepted(by: recording))
-}
-
-@Test func appControlTokenIs64HexCharactersAndDiffersEachTime() throws {
-    let first = try AppControlToken.generate()
-    let second = try AppControlToken.generate()
-    #expect(first.count == 64)
-    #expect(first.allSatisfy { $0.isHexDigit && !$0.isUppercase })
-    #expect(first != second)
-}
-
-@Test func appControlTokenFileIsWrittenWithOwnerOnlyPermissionsAndReadBack() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("control-token-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let url = directory.appendingPathComponent("control.token")
-    #expect(AppControlToken.read(from: url) == nil)
-    try AppControlToken.write("abc123", to: url)
-    #expect(AppControlToken.read(from: url) == "abc123")
-    let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-    #expect(permissions == 0o600)
-    try AppControlToken.write("def456", to: url)
-    #expect(AppControlToken.read(from: url) == "def456")
-    #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["control.token"])
-    AppControlToken.remove(at: url)
-    #expect(AppControlToken.read(from: url) == nil)
 }
 
 @Test func appControlStatusReportSaysStoppedWhenNothingIsDesired() {

@@ -12,7 +12,7 @@ description: Notetake.app（メニューバーapp + daemon）を起動し、メ�
 - 停止: `scripts/ntmenu.sh "終了"`
 
 ## 収録の操作と状態の確認（フォーカスを取らない）
-- `scripts/ntctl.sh start|stop|rotate|panel` — ローカルの通知をappへ送る。appを前面に出さない（`panel`だけは窓を開く）
+- `scripts/ntctl.sh start|stop|rotate|panel` — appのUnix domain socket（0600）へ命令を送り、応答（`ok` / `rejected: <理由>`）を出す。appが動いていなければ非0で終わる。appを前面に出さない（`panel`だけは窓を開く）
 - `scripts/ntctl.sh status` — 状態ファイルを読み、収録中か・prefix・sourceごとの状態を出す（appに触らない）
 - 収録の操作と状態の確認は`ntctl.sh`を使う。メニューの操作が要る時だけ`ntmenu.sh`（System Eventsで押すためappが前面に出る）
 

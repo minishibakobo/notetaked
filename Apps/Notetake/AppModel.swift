@@ -74,6 +74,7 @@ final class AppModel {
     /// `notetaked ctl panel`でライブパネルを開く要求の回数。`openWindow`はSwiftUIのviewからしか呼べないため、
     /// `openWindow`を持つviewがこの値の変化を見て開く
     var livePanelOpenRequests = 0
+    private var controlServer: AppControlServer?
     /// 現在の収録（`prefix`）が開始した時刻。自動区切りの期限計算の起点。
     private var recordingStartedAt: Date?
     /// `.start`を送ってから、daemonが`recording == true`と伝えるまでの間。この間にstatusが届いても
@@ -194,44 +195,33 @@ final class AppModel {
         serve.send(.stop)
     }
 
-    /// `notetaked ctl`が送るローカルの通知を受け付け始める。起動のたびにtokenを作ってファイルへ書き、
-    /// それを添えた命令だけを受ける。tokenを書けなければ受け付けない（誰でも送れる状態にしない）
+    /// `notetaked ctl`の命令を受けるUnix domain socketを開く。前の版が残したtokenのファイルがあれば消す。
+    /// socketを開けなければ`ctl`は受け付けない（logへ出して終わる。収録そのものには影響しない）
     func startListeningForControl() {
-        let token: String
+        // 通知とtokenの経路は廃止した。前の版のtokenが残っていると、使われないのに秘密の値が残り続けるため消す
+        try? FileManager.default.removeItem(at: CaptureStatePaths.stateDirectory().appendingPathComponent("control.token"))
+        let server = AppControlServer { [weak self] command in
+            self?.handleControl(command) ?? .notAllowedNow
+        }
         do {
-            token = try AppControlToken.generate()
-            try AppControlToken.write(token, to: CaptureStatePaths.controlTokenURL)
+            try server.start()
+            controlServer = server
         } catch {
-            ServeLog.write("control: tokenを用意できないため`ctl`を受け付けない: \(error)")
-            return
-        }
-        // 戻り値のtokenを捨てるのは、appの寿命の間ずっと登録しておくため（外す場面が無い）。leakではない
-        _ = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name(AppControlCommand.notificationName), object: nil, queue: .main
-        ) { [weak self] notification in
-            // Notificationは非Sendableなので、命令の文字列だけを取り出して渡す
-            let raw = notification.object as? String
-            MainActor.assumeIsolated {
-                self?.handleControl(message: raw, token: token)
-            }
+            ServeLog.write("control: socketを開けないため`ctl`を受け付けない: \(error)")
         }
     }
 
-    /// appの終了時にtokenのファイルを消す
+    /// appの終了時にsocketを閉じてpathを消す
     func stopListeningForControl() {
-        AppControlToken.remove(at: CaptureStatePaths.controlTokenURL)
+        controlServer?.stop()
+        controlServer = nil
     }
 
-    /// メニューの項目と同じ処理を、同じ有効無効の条件で行う。appは前面に出さない（`panel`だけは窓を開く）。
-    /// 捨てた入力はlogへ1行出すが、tokenは出さない
-    private func handleControl(message: String?, token: String) {
-        guard let command = AppControlCommand(message: message, token: token) else {
-            ServeLog.write("control: 認められない入力を捨てた \(AppControlCommand.rejectionLabel(message: message))")
-            return
-        }
+    /// メニューの項目と同じ処理を、同じ有効無効の条件で行う。appは前面に出さない（`panel`だけは窓を開く）
+    private func handleControl(_ command: AppControlCommand) -> AppControlReply {
         guard command.isAccepted(by: recordingControls) else {
             ServeLog.write("control: \(command.rawValue)は今の状態では受け付けない")
-            return
+            return .notAllowedNow
         }
         switch command {
         case .start: startRecording()
@@ -239,6 +229,7 @@ final class AppModel {
         case .rotate: rotateRecording()
         case .panel: livePanelOpenRequests += 1
         }
+        return .ok
     }
 
     private func clearStartPending() {

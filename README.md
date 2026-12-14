@@ -66,7 +66,7 @@ make clean    # .buildと生成済みXcodeプロジェクトを削除
 ## 使い方
 
 1. `make install-app`で配置して起動する（手で起動し直す時は`open /Applications/Notetake.app`。binary直起動はUIが壊れる）。設定Windowで保存先・自分の名前（既定「私」）・自動で区切る間隔（時間、既定24、0で区切らない）を決める
-2. メニューの「収録開始」「収録停止」「収録を区切る」「直前の収録を整形」、ライブパネルの「セッション開始」「セッション終了」「区切る」「整形」で操作する（区切るとprefixを切り替える。整形は直前の収録を`polish`する）。メニューにsourceごとの取り込みの状態（取り込み中 / 再開待ち / 停止）が出る。画面を介さずに操作するには`notetaked ctl <start|stop|rotate|panel|status>`（`status`は状態ファイルを読むだけ）。system音声が止まると、capture-daemonがScreenCaptureKitのstreamを5秒ごとに作り直す。
+2. メニューの「収録開始」「収録停止」「収録を区切る」「直前の収録を整形」、ライブパネルの「セッション開始」「セッション終了」「区切る」「整形」で操作する（区切るとprefixを切り替える。整形は直前の収録を`polish`する）。メニューにsourceごとの取り込みの状態（取り込み中 / 再開待ち / 停止）が出る。画面を介さずに操作するには`notetaked ctl <start|stop|rotate|panel|status>`（appのUnix domain socketへ送る。`status`は状態ファイルを読むだけ）。system音声が止まると、capture-daemonがScreenCaptureKitのstreamを5秒ごとに作り直す。
 3. iPhone: Notetakeで収録を開始・停止・区切る。停止・区切りの後、iPhoneの中で確定（L3の一段目と二段目）・話者分離が進み、収録の一覧に状態が出る。収録を選ぶと`final.md`の表示・共有、話者の名前付け、人数を指定した確定し直し、整形ができる。用語集は「用語集を編集」。確定の途中でappが背面へ行っても`BGContinuedProcessingTask`で続ける（実機では未確認。続けられなければ前面に戻るか次の起動で続きから行う）
 4. Watch: Notetakeで「開始」。小片がiPhoneへ送られ、iPhoneが`<開始時刻>-watch`の収録として保存し、終わりの印がそろったら確定する。常用する時の注意は下の「Watchを常用する時の注意」
 
