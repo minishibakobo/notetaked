@@ -25,13 +25,21 @@ public enum AppControlCommand: String, Sendable, CaseIterable {
         self = command
     }
 
-    /// 捨てた入力をlogへ出すための文字列。長さを切り詰め引用符とエスケープを付けて返す
-    /// （改行入りや巨大な文字列でlogを荒らされないため）。切り詰めはCharacterでなくunicodeScalarで数える
-    /// （結合文字の連なりが1 Characterに数えられ、上限を素通りしてしまうため）
+    /// 捨てた入力をlogへ出すための文字列。長さを切り詰め、ASCIIの印字可能な文字以外は`\u{...}`に逃がし、
+    /// 引用符で囲む（改行入りや巨大な文字列でlogを荒らされないため）。
+    /// 切り詰めはCharacterでなくunicodeScalarで数える（結合文字の連なりが1 Characterに数えられ、上限を素通りするため）。
+    /// `debugDescription`に任せないのは、NEL（U+0085）・U+2028・bidiの制御文字をそのまま出すため
     public static func rejectionLabel(line: String) -> String {
-        var truncated = String.UnicodeScalarView()
-        truncated.append(contentsOf: line.unicodeScalars.prefix(32))
-        return String(truncated).debugDescription
+        var label = "\""
+        for scalar in line.unicodeScalars.prefix(32) {
+            switch scalar {
+            case "\"": label += "\\\""
+            case "\\": label += "\\\\"
+            case " "..."~": label.unicodeScalars.append(scalar)
+            default: label += "\\u{" + String(scalar.value, radix: 16, uppercase: true) + "}"
+            }
+        }
+        return label + "\""
     }
 
     /// メニューの項目と同じ有効無効の条件

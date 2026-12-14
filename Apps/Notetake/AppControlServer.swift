@@ -12,6 +12,8 @@ final class AppControlServer {
     enum StartError: Error {
         case pathTooLong(String)
         case occupiedByNonSocket(String)
+        /// 別のinstanceがそのsocketで待ち受けている（消さずに、こちらは待ち受けない）
+        case anotherInstanceServing(String)
         case system(String, Int32)
     }
 
@@ -21,19 +23,19 @@ final class AppControlServer {
     private let socketPath: String
     private let handler: Handler
     private var source: DispatchSourceRead?
+    /// 自分がbindしたsocketのinode。`stop()`が、後から作られた別のinstanceのsocketを消さないために使う
+    private var ownedIdentity: (device: dev_t, inode: ino_t)?
 
     init(socketURL: URL = CaptureStatePaths.controlSocketURL, handler: @escaping Handler) {
         self.socketPath = socketURL.path
         self.handler = handler
     }
 
-    /// 古いsocketのpath（socketの時だけ）を消してから、0600で作って待ち受ける
+    /// 古いsocketのpath（socketで、かつ誰も待ち受けていない時だけ）を消してから、0600で作って待ち受ける
     func start() throws {
         guard source == nil else { return }
         let path = socketPath
-        var address = sockaddr_un()
-        let capacity = MemoryLayout.size(ofValue: address.sun_path)
-        guard path.utf8.count < capacity else { throw StartError.pathTooLong(path) }
+        guard var address = Self.makeAddress(path: path) else { throw StartError.pathTooLong(path) }
 
         try FileManager.default.createDirectory(
             at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -42,11 +44,6 @@ final class AppControlServer {
         let listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
         guard listenFD >= 0 else { throw StartError.system("socket", errno) }
 
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
-            buffer.copyBytes(from: path.utf8)
-            buffer[path.utf8.count] = 0
-        }
         // 作った後のchmodでなく、umask(0o177)で0600にする（広い権限のsocketが一瞬でも存在しないように）。
         // umaskはprocess全体の値なので、bindの間だけ変えてすぐ戻す
         let previousMask = umask(0o177)
@@ -68,6 +65,9 @@ final class AppControlServer {
             throw StartError.system("listen", error)
         }
 
+        _ = fcntl(listenFD, F_SETFD, FD_CLOEXEC)
+        var created = stat()
+        if lstat(path, &created) == 0 { ownedIdentity = (created.st_dev, created.st_ino) }
         source = Self.makeAcceptSource(listenFD: listenFD, handler: handler)
     }
 
@@ -90,15 +90,50 @@ final class AppControlServer {
     func stop() {
         source?.cancel()
         source = nil
-        unlink(socketPath)
+        // pathが自分のbindしたsocketのままの時だけ消す（重なって動いた別のinstanceのsocketを消さない）
+        var info = stat()
+        if let owned = ownedIdentity, lstat(socketPath, &info) == 0, info.st_dev == owned.device,
+            info.st_ino == owned.inode
+        {
+            unlink(socketPath)
+        }
+        ownedIdentity = nil
     }
 
-    /// pathがsocketなら消す。socket以外（利用者のファイル）が居たら消さずに失敗する
+    /// `sun_path`に収まるpathのsockaddr_unを作る。長すぎればnil
+    private nonisolated static func makeAddress(path: String) -> sockaddr_un? {
+        var address = sockaddr_un()
+        guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+            buffer.copyBytes(from: path.utf8)
+            buffer[path.utf8.count] = 0
+        }
+        return address
+    }
+
+    /// pathがsocketで、繋がれなければ（誰も待ち受けていなければ）消す。socket以外（利用者のファイル）が居たら
+    /// 消さずに失敗する。繋がれたら別のinstanceが動いているので、消さずに失敗する
     private static func removeStaleSocket(at path: String) throws {
         var info = stat()
         guard lstat(path, &info) == 0 else { return }
         guard (info.st_mode & S_IFMT) == S_IFSOCK else { throw StartError.occupiedByNonSocket(path) }
+        if isServing(path: path) { throw StartError.anotherInstanceServing(path) }
         unlink(path)
+    }
+
+    /// 試しに繋いでみて、待ち受けているprocessが居るか。繋いですぐ閉じる（相手のserverは入力無しで閉じたと見る）
+    private static func isServing(path: String) -> Bool {
+        guard var address = makeAddress(path: path) else { return false }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        return connected == 0
     }
 
     // MARK: - 1接続の処理（queue上で直列に行う。読みは1秒で打ち切るので、止まった接続が後続を塞ぎ続けない）
@@ -107,8 +142,9 @@ final class AppControlServer {
         defer { close(connection) }
         // 受け付けたfdがlisten側のO_NONBLOCKを引き継ぐことがあるため、blockingに戻して時間切れで打ち切る
         _ = fcntl(connection, F_SETFL, 0)
+        _ = fcntl(connection, F_SETFD, FD_CLOEXEC)
+        // 読みの時間切れは`readLine`が残り時間で都度設定する（SO_RCVTIMEOはread1回ごとの時間切れのため）
         var timeout = timeval(tv_sec: 1, tv_usec: 0)
-        setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(connection, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var noSigPipe: Int32 = 1
         setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -134,7 +170,7 @@ final class AppControlServer {
             ServeLog.write("control: 長すぎる入力を捨てた \(AppControlCommand.rejectionLabel(line: head))")
             reply = .lineTooLong
         case .nothing:
-            ServeLog.write("control: 入力が無いまま閉じた（または1秒で時間切れ）")
+            ServeLog.write("control: 入力が無いまま閉じた、または1秒の期限に間に合わなかった")
             return
         }
         let bytes = Array((reply.line + "\n").utf8)
@@ -147,14 +183,25 @@ final class AppControlServer {
         case nothing
     }
 
-    /// 改行まで（またはEOFまで）を、上限`maxLineBytes`のbyteだけ読む。上限まで読んでも改行が無ければ`tooLong`
+    /// 1命令を読む合計の期限。1byteずつ遅らせて送る相手に、直列のqueueを塞がれ続けないため
+    private nonisolated static let readDeadlineNanoseconds: UInt64 = 1_000_000_000
+
+    /// 改行まで（またはEOFまで）を、上限`maxLineBytes`のbyteだけ、合計1秒以内に読む。
+    /// 上限まで読んでも改行が無ければ`tooLong`
     private nonisolated static func readLine(from fd: Int32) -> ReadResult {
         let limit = AppControlCommand.maxLineBytes
+        let deadline = DispatchTime.now().uptimeNanoseconds + readDeadlineNanoseconds
         var collected = [UInt8]()
         var chunk = [UInt8](repeating: 0, count: limit + 1)
         while collected.count <= limit {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline else { return .nothing }
+            let remaining = deadline - now
+            var timeout = timeval(
+                tv_sec: Int(remaining / 1_000_000_000), tv_usec: Int32((remaining % 1_000_000_000) / 1_000))
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
             let count = read(fd, &chunk, min(chunk.count, limit + 1 - collected.count))
-            if count < 0 { return .nothing }  // 1秒の時間切れ・読み取りの失敗。途中までの入力は命令として扱わない
+            if count < 0 { return .nothing }  // 時間切れ・読み取りの失敗。途中までの入力は命令として扱わない
             if count == 0 { break }
             collected.append(contentsOf: chunk[0..<count])
             if let newline = collected.firstIndex(of: 0x0A) {

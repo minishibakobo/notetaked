@@ -14,8 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `.terminateLater`で終了を保留し、非同期の`shutdownDaemon()`完了後に終了を再開する。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
-            await appModel.shutdownDaemon()
+            // daemonの終了待ちの間に新しい命令（終了中の`start`など）を受けないよう、先に閉じる
             appModel.stopListeningForControl()
+            await appModel.shutdownDaemon()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

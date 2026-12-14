@@ -41,7 +41,18 @@ import Testing
     let label = AppControlCommand.rejectionLabel(line: noisy)
     #expect(label == "\"" + String(repeating: "a", count: 32) + "\"")
     #expect(!label.contains("\n"))
-    #expect(AppControlCommand.rejectionLabel(line: "x\ny") == "\"x\\ny\"")
+    #expect(AppControlCommand.rejectionLabel(line: "x\ny") == "\"x\\u{A}y\"")
+}
+
+@Test func appControlRejectionLabelEscapesEverythingButPrintableASCII() {
+    #expect(AppControlCommand.rejectionLabel(line: "a\u{85}b") == "\"a\\u{85}b\"")
+    #expect(AppControlCommand.rejectionLabel(line: "a\u{2028}b\u{2029}") == "\"a\\u{2028}b\\u{2029}\"")
+    #expect(AppControlCommand.rejectionLabel(line: "a\u{202E}b") == "\"a\\u{202E}b\"")
+    #expect(AppControlCommand.rejectionLabel(line: "\u{1B}[31m\u{7F}") == "\"\\u{1B}[31m\\u{7F}\"")
+    #expect(AppControlCommand.rejectionLabel(line: "日本語") == "\"\\u{65E5}\\u{672C}\\u{8A9E}\"")
+    #expect(AppControlCommand.rejectionLabel(line: "say \"hi\" \\") == "\"say \\\"hi\\\" \\\\\"")
+    let label = AppControlCommand.rejectionLabel(line: "\u{202E}\u{85}\u{2028}x")
+    #expect(label.unicodeScalars.allSatisfy { (" "..."~").contains($0) })
 }
 
 @Test func appControlRejectionLabelCapsACombiningMarkRunThatIsOneCharacter() {

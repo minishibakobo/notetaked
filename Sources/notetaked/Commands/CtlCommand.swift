@@ -105,7 +105,7 @@ enum CtlSocketClient {
         var chunk = [UInt8](repeating: 0, count: 256)
         while received.count < 1024, !received.contains(0x0A) {
             let count = read(fd, &chunk, chunk.count)
-            if count < 0 { throw ClientError(message: "appの応答を待てなかった: \(String(cString: strerror(errno)))") }
+            if count < 0 { throw ClientError(message: "appの応答を待てなかった（命令が実行されたかは分からない）: \(String(cString: strerror(errno)))") }
             if count == 0 { break }
             received.append(contentsOf: chunk[0..<count])
         }
