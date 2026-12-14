@@ -267,9 +267,15 @@ enum EvalAudio {
                 utterance: UUID(), primary: item.candidates[0], secondaries: Array(item.candidates.dropFirst()))
         }
         try CandidatesFile.write(lines, to: candidatesURL)
+        // 合成の文脈は、本番の二段目と同じく、不採用の行をライブの文（1対1・多対1の対応）にする
+        let spans = items.map {
+            StageTwoPlan.Span(start: $0.candidates[0].startMS, end: $0.candidates[0].endMS)
+        }
+        let fallbacks = Dictionary(
+            uniqueKeysWithValues: LiveAwareStageTwo.sentences(spans: spans, live: live).map { (lines[$0.key].utterance, $0.value) })
         let outcomes = try await StageTwoFusion.run(
             candidatesURL: candidatesURL, fusion: FusionService(model: { model }), glossary: glossary,
-            progress: { _ in })
+            keptFallbacks: fallbacks, progress: { _ in })
         for line in lines {
             if let outcome = outcomes[line.utterance] {
                 FileHandle.standardError.write(

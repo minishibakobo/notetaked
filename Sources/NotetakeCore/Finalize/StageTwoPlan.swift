@@ -91,14 +91,17 @@ public enum StageTwoPlan {
         }
     }
 
-    /// ライブの1発話。`text`はライブの合成（L2）の文で、まだ届いていなければL1の文
+    /// ライブの1発話。`text`はライブの合成（L2）の文で、まだ届いていなければL1の文。
+    /// `runs`はL1の文のrun単位の時間範囲（L2の文は時間範囲を持たない）。隣の確定版の時間に食い込む時の切り分けに使う
     public struct LiveSentence: Equatable, Sendable {
         public var span: Span
         public var text: String
+        public var runs: [TranscriptRun]
 
-        public init(span: Span, text: String) {
+        public init(span: Span, text: String, runs: [TranscriptRun] = []) {
             self.span = span
             self.text = text
+            self.runs = runs
         }
     }
 
@@ -108,10 +111,14 @@ public enum StageTwoPlan {
         public var segments: [UUID]
     }
 
-    /// 確定版の発話（`finals`）ごとに、対応するライブの文の添字（`lives`の中の、開始の昇順）を返す（キーは`finals`の添字）。
+    /// ライブの文が、対応する確定版の隣の確定版の時間に、これを超えて食い込む時は、runで切り分ける（runが無ければ倒さない）。
+    /// 1対1の対応は「重なりが短い方の半分以上」で足りるので、隣の行の語が混ざる余地がある。それを許す食い込みの上限
+    public static let neighborOverlapToleranceMS: Int64 = 300
+
+    /// 確定版（`finals`）ごとに、対応するライブの文の添字（`lives`の中の、開始の昇順）を返す（キーは`finals`の添字）。
     /// 対応づけは1対1と多対1（ライブの複数の文が1つの確定版に収まる）だけ。
     /// 確定版は話者の交代で割れ、ライブは無音で区切るので、区切りが違う。1つのライブの文が複数の確定版にまたがる時は、
-    /// どの確定版にも文を割り振れない（割り振ると、他の発話の文が混ざる）ので対応づけず、今の動き（一括認識の文）にする。
+    /// どの確定版にも文を割り振れない（割り振ると、他の発話の文が混ざる）ので対応づけない（`liveSlices`が別に扱う）。
     /// ライブの文が確定版の一部しか覆わない時（ライブが取りこぼした）も、欠けた文になるので対応づけない
     public static func liveMatchIndices(finals: [Span], lives: [LiveSentence]) -> [Int: [Int]] {
         var assigned: [Int: [Int]] = [:]
@@ -131,15 +138,74 @@ public enum StageTwoPlan {
         return matched
     }
 
-    /// `liveMatchIndices`で対応したライブの文をつないだ文（キーは`finals`の添字）
-    public static func liveSentences(finals: [Span], lives: [LiveSentence]) -> [Int: String] {
-        liveMatchIndices(finals: finals, lives: lives).mapValues { indices in
-            join(indices.map { lives[$0].text.trimmingCharacters(in: .whitespacesAndNewlines) })
+    /// `liveMatchIndices`で対応した確定版ごとの、ライブの文（キーは`finals`の添字）と、つないだライブの添字。
+    /// ライブの文が隣の確定版の時間に`neighborOverlapToleranceMS`を超えて食い込む時は、そのライブの文のL1のrunのうち
+    /// この確定版に最も重なるrunだけをつなぐ（隣の行の語をこの行に入れない）。runが無ければ、この確定版は倒さない
+    static func liveMatchResults(finals: [Span], lives: [LiveSentence]) -> [Int: (indices: [Int], text: String)] {
+        var results: [Int: (indices: [Int], text: String)] = [:]
+        for (i, indices) in liveMatchIndices(finals: finals, lives: lives) {
+            var parts: [String] = []
+            var usable = true
+            for j in indices {
+                let live = lives[j]
+                let intrudes = finals.indices.contains {
+                    $0 != i && finals[$0].overlap(with: live.span) > neighborOverlapToleranceMS
+                }
+                if !intrudes {
+                    parts.append(live.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                } else if let sliced = runsText(of: live, row: i, rows: finals), !sliced.isEmpty {
+                    parts.append(sliced)
+                } else {
+                    usable = false
+                }
+            }
+            if usable { results[i] = (indices, join(parts)) }
         }
+        return results
     }
 
-    /// ライブの1発話のL1の文を、時間範囲つきのrunで持つもの。1つのライブの文が複数の確定版にまたがる時に、
-    /// 確定版の境界で切り分けるのに使う（L2の文は時間範囲を持たないので使えない）
+    /// `liveMatchResults`で対応したライブの文をつないだ文（キーは`finals`の添字）
+    public static func liveSentences(finals: [Span], lives: [LiveSentence]) -> [Int: String] {
+        liveMatchResults(finals: finals, lives: lives).mapValues(\.text)
+    }
+
+    /// ライブの文の各runを、ライブの文に重なる確定版（`rows`全体）のうち、重なりが最も長い確定版へ割り当て、
+    /// `row`に割り当たったrunをつなぐ。どの確定版にも重ならないrunは捨てる。
+    /// `row`でない行に割り当たったrunを`row`へ動かさない（その語は、その行が自分の文として持っている）。
+    /// runが無ければnil
+    private static func runsText(of live: LiveSentence, row: Int, rows: [Span]) -> String? {
+        guard !live.runs.isEmpty else { return nil }
+        return assign(live.runs, in: live.span, rows: rows)[row, default: ""]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 各runを、`liveSpan`に重なる確定版のうち、runに最も重なる確定版へ割り当てる（行ごとの文）。
+    /// どの確定版にも重ならない（行と行の隙間にある）runは、その語がどの行の文でもないので、最も近い確定版へ入れる。
+    /// `liveSpan`に重ならない確定版へは入れない
+    private static func assign(_ runs: [TranscriptRun], in liveSpan: Span, rows: [Span]) -> [Int: String] {
+        let candidates = rows.indices.filter { rows[$0].overlap(with: liveSpan) > 0 }
+        var texts: [Int: String] = [:]
+        for run in runs {
+            let span = Span(start: run.startMS, end: run.endMS)
+            var best: (row: Int, overlap: Int64)?
+            for row in candidates {
+                let overlap = rows[row].overlap(with: span)
+                if overlap > (best?.overlap ?? 0) { best = (row, overlap) }
+            }
+            if best == nil {
+                best = candidates.min { distance(rows[$0], span) < distance(rows[$1], span) }.map { ($0, 0) }
+            }
+            if let best { texts[best.row, default: ""] += run.text }
+        }
+        return texts
+    }
+
+    /// 2つの範囲の間の距離（重なれば0）
+    private static func distance(_ a: Span, _ b: Span) -> Int64 {
+        max(0, max(a.start, b.start) - min(a.end, b.end))
+    }
+
+    /// ライブの1発話。`text`はL1の文、`runs`はそのrun単位の時間範囲
     public struct LiveRuns: Equatable, Sendable {
         public var span: Span
         public var runs: [TranscriptRun]
@@ -154,9 +220,12 @@ public enum StageTwoPlan {
     /// - `eligible`: ライブの文へ倒してよい確定版（合成が不採用で、`unavailable`でないもの）。
     ///   ライブの文にまたがる確定版のうち1つでも含まれなければ、そのライブの文は使わない
     ///   （合成が採用された行の文は、ライブの文と別の文のままなので、残りだけ倒すと文が欠けたり重なったりする）
-    /// - `matched`: `liveMatchIndices`で既に対応した確定版。1対1・多対1の規則を優先し、ここには切り出さない
-    /// - 各runは、重なりが最も長い確定版へ割り当てる（どれにも重ならないrunは、時間が最も近い確定版）。
-    ///   切り出した文が空になる確定版が1つでもあれば、そのライブの文は使わない。runが無いライブの文も使わない
+    /// - `matched`: 1対1・多対1で既に対応した確定版。その規則を優先し、ここには切り出さない
+    /// - 各runは、ライブの文に重なる**全ての**確定版のうち、重なりが最も長い確定版へ割り当てる。
+    ///   またがる確定版（owner）でも倒してよい確定版でもない行に割り当たったrunは捨てる（隣の行へ動かさない）。
+    ///   どの確定版にも重ならないrun（行と行の隙間）は、最も近い確定版へ入れる。
+    ///   切り出した文が空になるownerが1つでもあれば、そのライブの文は使わない。runが無いライブの文も使わない。
+    ///   複数のrunのうち発話全体と同じ範囲のrunがあれば、時刻が頼れないので使わない
     public static func liveSlices(
         finals: [Span], lives: [LiveRuns], eligible: Set<Int>, matched: Set<Int>
     ) -> [Int: String] {
@@ -165,6 +234,9 @@ public enum StageTwoPlan {
         for (j, live) in lives.enumerated() where !live.runs.isEmpty {
             let owners = finals.indices.filter { finals[$0].belongs(to: live.span) }
             guard owners.count >= 2 else { continue }
+            if live.runs.count > 1, live.runs.contains(where: { $0.startMS <= live.span.start && $0.endMS >= live.span.end }) {
+                continue
+            }
             rows[j] = owners
             for owner in owners { claimed[owner, default: 0] += 1 }
         }
@@ -174,15 +246,7 @@ public enum StageTwoPlan {
             guard owners.allSatisfy({ eligible.contains($0) && !matched.contains($0) && claimed[$0] == 1 }) else {
                 continue
             }
-            var texts = [Int: String]()
-            for run in lives[j].runs {
-                let span = Span(start: run.startMS, end: run.endMS)
-                let owner = owners.max { lhs, rhs in
-                    (finals[lhs].overlap(with: span), -distance(finals[lhs], span))
-                        < (finals[rhs].overlap(with: span), -distance(finals[rhs], span))
-                }
-                if let owner { texts[owner, default: ""] += run.text }
-            }
+            let texts = assign(lives[j].runs, in: lives[j].span, rows: finals)
             let trimmed = owners.map { texts[$0, default: ""].trimmingCharacters(in: .whitespacesAndNewlines) }
             guard trimmed.allSatisfy({ !$0.isEmpty }) else { continue }
             for (owner, text) in zip(owners, trimmed) { slices[owner] = text }
@@ -190,46 +254,68 @@ public enum StageTwoPlan {
         return slices
     }
 
-    /// 2つの範囲の間の距離（重なれば0）
-    private static func distance(_ a: Span, _ b: Span) -> Int64 {
-        max(0, max(a.start, b.start) - min(a.end, b.end))
+    // MARK: - 記録からの照合
+
+    /// 照合の入力。(device, source)ごとに、取り込み済みの確定版と、ライブの`seg`（`pass`の無いもの）を分ける。
+    /// `liveMatches`と`liveSlices(records:eligible:)`が同じ入力を使い、照合の母集団がずれないようにする
+    private struct MatchInput {
+        struct Group {
+            var finals: [Segment] = []
+            var lives: [Segment] = []
+        }
+
+        var groups: [Group] = []
+        /// ライブの`seg`のid → L2の改訂の文（空の文は除く）
+        var l2Texts: [UUID: String] = [:]
+
+        init(records: [Record]) {
+            struct Key: Hashable {
+                var device: String
+                var source: Source
+            }
+            let runs = FinalizedRuns(records: records)
+            var grouped: [Key: Group] = [:]
+            for case .segment(let segment) in records {
+                let key = Key(device: segment.device, source: segment.source)
+                if segment.pass == .final {
+                    if runs.includes(.segment(segment)) { grouped[key, default: Group()].finals.append(segment) }
+                } else if segment.pass == nil {
+                    grouped[key, default: Group()].lives.append(segment)
+                }
+            }
+            groups = grouped.values.filter { !$0.finals.isEmpty && !$0.lives.isEmpty }
+            for case .revision(let revision) in records where revision.layer == .L2 && !isBlank(revision.text) {
+                l2Texts[revision.segment] = revision.text
+            }
+        }
+
+        /// 壁時計（`start + clockOffsetMS`）の範囲
+        static func span(_ segment: Segment) -> Span {
+            Span(start: segment.start + segment.clockOffsetMS, end: segment.end + segment.clockOffsetMS)
+        }
+
+        func sentence(_ live: Segment) -> LiveSentence {
+            let offset = live.clockOffsetMS
+            return LiveSentence(
+                span: Self.span(live), text: l2Texts[live.id] ?? live.text,
+                runs: (live.runs ?? []).map {
+                    TranscriptRun(text: $0.text, startMS: $0.startMS + offset, endMS: $0.endMS + offset)
+                })
+        }
     }
 
     /// `timed.jsonl`の記録から、取り込み済みの確定版の発話ごとの、対応するライブの文。
-    /// 同じdevice・sourceのライブの`seg`（`pass`の無いもの）と、壁時計（`start + clockOffsetMS`）で照合する。
-    /// ライブの文は、L2の改訂があればその文、無ければL1の文
+    /// 同じdevice・sourceのライブの`seg`と、壁時計で照合する。
+    /// ライブの文は、L2の改訂があればその文、無ければL1の文。隣の確定版に食い込む時は`liveMatchResults`の規則
     public static func liveMatches(records: [Record]) -> [UUID: LiveMatch] {
-        let runs = FinalizedRuns(records: records)
-        var l2Texts: [UUID: String] = [:]
-        for case .revision(let revision) in records where revision.layer == .L2 && !isBlank(revision.text) {
-            l2Texts[revision.segment] = revision.text
-        }
-        struct Key: Hashable {
-            var device: String
-            var source: Source
-        }
-        var finals: [Key: [Segment]] = [:]
-        var lives: [Key: [Segment]] = [:]
-        for case .segment(let segment) in records {
-            let key = Key(device: segment.device, source: segment.source)
-            if segment.pass == .final {
-                if runs.includes(.segment(segment)) { finals[key, default: []].append(segment) }
-            } else if segment.pass == nil {
-                lives[key, default: []].append(segment)
-            }
-        }
-        func span(_ segment: Segment) -> Span {
-            Span(start: segment.start + segment.clockOffsetMS, end: segment.end + segment.clockOffsetMS)
-        }
         var matches: [UUID: LiveMatch] = [:]
-        for (key, finalSegments) in finals {
-            guard let liveSegments = lives[key] else { continue }
-            let sentences = liveSegments.map { LiveSentence(span: span($0), text: l2Texts[$0.id] ?? $0.text) }
-            let matched = liveMatchIndices(finals: finalSegments.map(span), lives: sentences)
-            for (index, indices) in matched {
-                matches[finalSegments[index].id] = LiveMatch(
-                    text: join(indices.map { sentences[$0].text.trimmingCharacters(in: .whitespacesAndNewlines) }),
-                    segments: indices.map { liveSegments[$0].id })
+        let input = MatchInput(records: records)
+        for group in input.groups {
+            let sentences = group.lives.map(input.sentence)
+            let results = liveMatchResults(finals: group.finals.map(MatchInput.span), lives: sentences)
+            for (index, result) in results {
+                matches[group.finals[index].id] = LiveMatch(
+                    text: result.text, segments: result.indices.map { group.lives[$0].id })
             }
         }
         return matches
@@ -239,49 +325,16 @@ public enum StageTwoPlan {
     /// 照合・割り当ては`liveSlices(finals:lives:eligible:matched:)`と同じ（評価の`batch-L3-live`も同じ関数を使う）。
     /// - Parameter eligible: ライブの文へ倒してよい確定版のid（合成が不採用で、`unavailable`でないもの）
     public static func liveSlices(records: [Record], eligible: Set<UUID>) -> [UUID: String] {
-        let runs = FinalizedRuns(records: records)
-        struct Key: Hashable {
-            var device: String
-            var source: Source
-        }
-        var finals: [Key: [Segment]] = [:]
-        var lives: [Key: [Segment]] = [:]
-        for case .segment(let segment) in records {
-            let key = Key(device: segment.device, source: segment.source)
-            if segment.pass == .final {
-                if runs.includes(.segment(segment)) { finals[key, default: []].append(segment) }
-            } else if segment.pass == nil {
-                lives[key, default: []].append(segment)
-            }
-        }
-        func span(_ segment: Segment) -> Span {
-            Span(start: segment.start + segment.clockOffsetMS, end: segment.end + segment.clockOffsetMS)
-        }
-        var l2Texts: [UUID: String] = [:]
-        for case .revision(let revision) in records where revision.layer == .L2 && !isBlank(revision.text) {
-            l2Texts[revision.segment] = revision.text
-        }
         var slices: [UUID: String] = [:]
-        for (key, finalSegments) in finals {
-            guard let liveSegments = lives[key] else { continue }
-            let finalSpans = finalSegments.map(span)
-            // 1対1・多対1で対応した確定版は、そちらの規則を優先する（`liveMatches`と同じ入力で求める）
-            let matched = liveMatchIndices(
-                finals: finalSpans,
-                lives: liveSegments.map { LiveSentence(span: span($0), text: l2Texts[$0.id] ?? $0.text) })
+        let input = MatchInput(records: records)
+        for group in input.groups {
+            let finalSpans = group.finals.map(MatchInput.span)
+            let sentences = group.lives.map(input.sentence)
             let found = liveSlices(
-                finals: finalSpans,
-                lives: liveSegments.map {
-                    let offset = $0.clockOffsetMS
-                    return LiveRuns(
-                        span: span($0),
-                        runs: ($0.runs ?? []).map {
-                            TranscriptRun(text: $0.text, startMS: $0.startMS + offset, endMS: $0.endMS + offset)
-                        })
-                },
-                eligible: Set(finalSegments.indices.filter { eligible.contains(finalSegments[$0].id) }),
-                matched: Set(matched.keys))
-            for (index, text) in found { slices[finalSegments[index].id] = text }
+                finals: finalSpans, lives: sentences.map { LiveRuns(span: $0.span, runs: $0.runs) },
+                eligible: Set(group.finals.indices.filter { eligible.contains(group.finals[$0].id) }),
+                matched: Set(liveMatchResults(finals: finalSpans, lives: sentences).keys))
+            for (index, text) in found { slices[group.finals[index].id] = text }
         }
         return slices
     }

@@ -23,17 +23,19 @@ struct BatchUtterance: Equatable {
     var outcome: FusionOutcome?
 }
 
-/// 層`batch-L3-live`系の文。ライブの発話を二段目の確定へ反映する規則は、本番の二段目と同じ
-/// （照合は`StageTwoPlan.liveMatchIndices`、不採用の時の倒し先は`FusionOutcome.revisionRecord(liveFallback:)`）。
+/// 層`batch-L3-live`の文。ライブの発話を二段目の確定へ反映する規則は、本番の二段目と同じ
+/// （照合は`StageTwoPlan.liveSentences` / `liveSlices`、不採用の時の倒し先は`FusionOutcome.revisionRecord(liveFallback:)`、
+/// 合成の文脈へ使う倒し先は`StageTwoFusion.run(keptFallbacks:)`）。
 /// 本番は`timed.jsonl`の壁時計の範囲で照合するが、評価は音声の先頭からのmsで照合する（起点が揃っていれば同じ規則）
 enum LiveAwareStageTwo {
     /// 一括認識の発話ごとの、対応するライブの文（キーは`batch`の添字）
-    static func sentences(batch: [BatchUtterance], live: [LiveUtterance]) -> [Int: String] {
+    static func sentences(spans: [StageTwoPlan.Span], live: [LiveUtterance]) -> [Int: String] {
         StageTwoPlan.liveSentences(
-            finals: batch.map { StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)) },
+            finals: spans,
             lives: live.map {
                 StageTwoPlan.LiveSentence(
-                    span: StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)), text: $0.l2Text ?? $0.l1Text)
+                    span: StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)), text: $0.l2Text ?? $0.l1Text,
+                    runs: $0.runs)
             })
     }
 
@@ -45,7 +47,7 @@ enum LiveAwareStageTwo {
     /// 発話の文をつないだ文。合成が不採用で、対応するライブの文があれば、一括認識の文の代わりにそれを使う
     static func text(batch: [BatchUtterance], live: [LiveUtterance]) -> String {
         let finals = batch.map { StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)) }
-        var sentences = sentences(batch: batch, live: live)
+        var sentences = sentences(spans: finals, live: live)
         // ライブの1文が複数の発話にまたがる時は、合成が全て不採用ならrunの時間範囲で切り分ける
         let slices = StageTwoPlan.liveSlices(
             finals: finals,

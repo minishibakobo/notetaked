@@ -237,3 +237,76 @@ private func span(_ start: Int64, _ end: Int64) -> StageTwoPlan.Span {
 
     #expect(StageTwoPlan.liveSlices(finals: [span(0, 3_000)], lives: [live], eligible: [0], matched: []).isEmpty)
 }
+
+// MARK: - 隣の確定版の語を、行へ入れない
+
+@Test func aRunInAFinalThatIsNotAnOwnerIsDroppedAndNeverMovedToTheNeighbor() {
+    // ライブ0〜10秒。確定版A 0〜4秒・B 4〜8秒・C 8〜14秒。Cの重なりは2秒で、Cの長さ（6秒）の半分に届かずownerではない
+    let live = StageTwoPlan.LiveRuns(
+        span: span(0, 10_000), runs: [run("あ", 0, 4_000), run("い", 4_000, 8_000), run("Cの語", 8_000, 10_000)])
+    let finals = [span(0, 4_000), span(4_000, 8_000), span(8_000, 14_000)]
+
+    let cFused = StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0, 1], matched: [])
+    let cKept = StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0, 1, 2], matched: [])
+
+    #expect(cFused == [0: "あ", 1: "い"])
+    #expect(cKept == [0: "あ", 1: "い"])
+}
+
+@Test func aOneToOneLiveSentenceOverlappingTheNeighborIsSlicedByItsRuns() {
+    // ライブ0〜5秒、確定版A 0〜4秒・B 4〜8秒。BはAの時間に1秒食い込まれる（300msを超える）
+    let lives = [
+        StageTwoPlan.LiveSentence(
+            span: span(0, 5_000), text: "あいうの合成",
+            runs: [run("あ", 0, 2_000), run("い", 2_000, 4_000), run("う", 4_000, 5_000)])
+    ]
+
+    let sentences = StageTwoPlan.liveSentences(finals: [span(0, 4_000), span(4_000, 8_000)], lives: lives)
+
+    #expect(sentences == [0: "あい"])
+}
+
+@Test func aOneToOneLiveSentenceOverlappingTheNeighborWithoutRunsIsNotUsed() {
+    let lives = [StageTwoPlan.LiveSentence(span: span(0, 5_000), text: "あいう")]
+
+    #expect(StageTwoPlan.liveSentences(finals: [span(0, 4_000), span(4_000, 8_000)], lives: lives).isEmpty)
+}
+
+@Test func aOneToOneLiveSentenceThatOnlyBarelyOverlapsTheNeighborKeepsItsWholeText() {
+    let lives = [StageTwoPlan.LiveSentence(span: span(0, 4_200), text: "あいう（合成）")]
+
+    #expect(StageTwoPlan.liveSentences(finals: [span(0, 4_000), span(4_000, 8_000)], lives: lives) == [0: "あいう（合成）"])
+}
+
+@Test func aLiveSentenceWhoseRunSpansTheWholeUtteranceIsNotSliced() {
+    let live = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [run("あ", 0, 6_000), run("い", 3_000, 6_000)])
+
+    #expect(
+        StageTwoPlan.liveSlices(finals: [span(0, 3_000), span(3_000, 6_000)], lives: [live], eligible: [0, 1], matched: [])
+            .isEmpty)
+}
+
+@Test func recordsGiveTheSlicedNeighborFreeTextForAOneToOneMatchThatOverlapsTheNeighbor() {
+    let live = Segment(
+        id: UUID(), session: "s", seq: 1, device: "mac1", deviceName: "m", owner: "o", platform: .mac, source: .mic,
+        input: .test, start: 0, end: 5_000, text: "あいう",
+        runs: [run("あ", 0, 2_000), run("い", 2_000, 4_000), run("う", 4_000, 5_000)])
+    let a = segment(text: "確定A", start: 0, end: 4_000, final: 1)
+    let b = segment(text: "確定B", start: 4_000, end: 8_000, final: 1)
+
+    let matches = StageTwoPlan.liveMatches(records: records(live: [], finals: [a, b]) + [.segment(live)])
+
+    #expect(matches[a.id]?.text == "あい")
+    #expect(matches[b.id] == nil)
+}
+
+@Test func aRunInTheGapBetweenTwoFinalsGoesToTheNearestOne() {
+    let live = StageTwoPlan.LiveRuns(
+        span: span(0, 8_000), runs: [run("あ", 0, 3_000), run("隙", 3_100, 3_900), run("い", 4_000, 8_000)])
+
+    // 確定版は0〜3秒と4〜8秒。隙間の語（3.1〜3.9秒）はどちらからも0.1秒で、同じ距離なら前の確定版
+    let slices = StageTwoPlan.liveSlices(
+        finals: [span(0, 3_000), span(4_000, 8_000)], lives: [live], eligible: [0, 1], matched: [])
+
+    #expect(slices == [0: "あ隙", 1: "い"])
+}
