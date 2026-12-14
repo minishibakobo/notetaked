@@ -366,7 +366,7 @@ CER。平均（最小〜最大）。`round 2`は前の測定（修正(1)のみ�
 - 試験: `LiveLayerStateTests`（閾値以下は出ない／1小片でも上なら出る／履歴が無ければ出る／一度出したら静かになっても消さない・確定で解除／出さなくても確定と`candidatesReady`は出る／履歴は直近だけ）、`DualLiveRecognizerTests`（無音の小片の上の暫定文は出ず、音のある小片の上は出る／無音の上の確定は出る）
 - 測定（`make daemon`のrelease build、`--repeat 5`、用語集なし、10 fixture。平均（最小〜最大））。`live-L0 first`（ms）の改修前（Q1の表）との比較:
 
-| fixture | live-L0 first 前 | live-L0 first 後 | live-L1 CER 前→後 | live-L1 finalLag 前→後 |
+| fixture | 前のlive-L0 first | 後のlive-L0 first | live-L1 CERの前→後 | live-L1 finalLagの前→後 |
 |---|---|---|---|---|
 | company-person | 717 | 719（711〜728） | 0.0000→0.0000 | 1873→1863 |
 | long | 515 | 521（515〜525） | 0.0325→0.0325 | 1128→1115 |

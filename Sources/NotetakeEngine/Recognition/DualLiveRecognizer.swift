@@ -136,7 +136,8 @@ public actor DualLiveRecognizer {
         let rate = inputFormat.sampleRate
         let fedStartMS = Int64((Double(sampleTime) / rate * 1000).rounded())
         fedEndMS = Int64((Double(sampleTime + AVAudioFramePosition(buffer.frameLength)) / rate * 1000).rounded())
-        if buffer.frameLength > 0 {
+        // float32 / int16以外は`AudioLevel.dbfs`が-120（無音）を返すので、履歴に入れず「測れない」（暫定文を出す側）にする
+        if buffer.frameLength > 0, buffer.floatChannelData != nil || buffer.int16ChannelData != nil {
             levels.append(startMS: fedStartMS, endMS: fedEndMS, dbfs: AudioLevel.dbfs(buffer))
         }
         if let dictation {

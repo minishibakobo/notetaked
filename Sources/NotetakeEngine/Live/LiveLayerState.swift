@@ -23,14 +23,15 @@ struct LiveLayerState: Sendable {
     }
 
     mutating func speech(
-        _ piece: TranscriptPiece, nowMS: Int64, levels: ChunkLevels = ChunkLevels()
+        _ piece: TranscriptPiece, nowMS: Int64, levels: ChunkLevels
     ) -> [LiveLayerOutput] {
+        // 空文の確定も発話の区切りなので、中身の有無に依らず出した記録を解く
+        if piece.isFinal { shownVolatileEndMS = Int64.min }
         guard !piece.text.isEmpty else { return due(nowMS: nowMS) }
         if !piece.isFinal {
             return volatile(piece, levels: levels) + due(nowMS: nowMS)
         }
         finalizedEndMS = max(finalizedEndMS, piece.endMS)
-        shownVolatileEndMS = Int64.min
         let candidate = Self.candidate(from: piece, engine: .speech)
         let id = UUID()
         aligner.addPrimary(candidate, id: id, nowMS: nowMS)
@@ -38,7 +39,7 @@ struct LiveLayerState: Sendable {
     }
 
     mutating func dictation(
-        _ piece: TranscriptPiece, nowMS: Int64, levels: ChunkLevels = ChunkLevels()
+        _ piece: TranscriptPiece, nowMS: Int64, levels: ChunkLevels
     ) -> [LiveLayerOutput] {
         guard !piece.text.isEmpty else { return due(nowMS: nowMS) }
         let candidate = Self.candidate(from: piece, engine: .dictation)

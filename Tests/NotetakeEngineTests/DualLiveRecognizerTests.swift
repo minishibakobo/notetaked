@@ -127,6 +127,14 @@ final class DualLiveRecognizerTests: XCTestCase {
         return Rig(transcriber: transcriber, speech: speech, dictation: dictation, clock: clock, collector: collector)
     }
 
+    /// `AudioLevel.dbfs`が測れない形式（float32 / int16以外）の小片
+    private static func makeUnmeasurableBuffer(frames: Int) -> sending AVAudioPCMBuffer {
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))!
+        buffer.frameLength = AVAudioFrameCount(frames)
+        return buffer
+    }
+
     private static func makeBuffer(frames: Int, amplitude: Float = 0) -> sending AVAudioPCMBuffer {
         let buffer = AVAudioPCMBuffer(pcmFormat: ScriptedRecognizer.format, frameCapacity: AVAudioFrameCount(frames))!
         buffer.frameLength = AVAudioFrameCount(frames)
@@ -226,6 +234,55 @@ final class DualLiveRecognizerTests: XCTestCase {
         XCTAssertTrue(shown)
         let volatile = await rig.collector.volatileTexts
         XCTAssertEqual(volatile, ["本物の声"])
+        try await rig.transcriber.finish()
+    }
+
+    func testVolatileIsJudgedAgainstTheFedTimeWhenFeedDoesNotStartAtZero() async throws {
+        let rig = try await makeRig(dual: false)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000), at: 16_000 * 10)
+        await rig.speech.emit("幻の文", 10_000, 11_000, final: false)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000, amplitude: 0.1), at: 16_000 * 11)
+        await rig.speech.emit("本物の声", 11_000, 12_000, final: false)
+
+        let shown = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+
+        XCTAssertTrue(shown)
+        let volatile = await rig.collector.volatileTexts
+        XCTAssertEqual(volatile, ["本物の声"])
+        try await rig.transcriber.finish()
+    }
+
+    func testDictationVolatileIsJudgedByTheSameLevels() async throws {
+        let rig = try await makeRig(dual: true)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000), at: 0)
+        await rig.dictation?.emit("幻の文", 0, 1_000, final: false)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000, amplitude: 0.1), at: 16_000)
+        await rig.dictation?.emit("本物の声", 1_000, 2_000, final: false)
+
+        let shown = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+
+        XCTAssertTrue(shown)
+        let volatile = await rig.collector.volatileTexts
+        XCTAssertEqual(volatile, ["本物の声"])
+        try await rig.transcriber.finish()
+    }
+
+    func testVolatileIsShownWhenTheFedFormatCannotBeMeasured() async throws {
+        let rig = try await makeRig(dual: false)
+        await rig.transcriber.feed(Self.makeUnmeasurableBuffer(frames: 16_000), at: 0)
+        await rig.speech.emit("測れない", 0, 1_000, final: false)
+
+        let shown = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+
+        XCTAssertTrue(shown)
+        let volatile = await rig.collector.volatileTexts
+        XCTAssertEqual(volatile, ["測れない"])
         try await rig.transcriber.finish()
     }
 
