@@ -48,7 +48,7 @@ enum LiveAwareStageTwo {
     static func text(batch: [BatchUtterance], live: [LiveUtterance]) -> String {
         let finals = batch.map { StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)) }
         var sentences = sentences(spans: finals, live: live)
-        // ライブの1文が複数の発話にまたがる時は、合成が全て不採用ならrunの時間範囲で切り分ける
+        // ライブの1文が複数の発話にまたがる時は、不採用の発話だけ、runの時間範囲で切り分けて倒す（行ごとに独立）
         let slices = StageTwoPlan.liveSlices(
             finals: finals,
             lives: live.map {

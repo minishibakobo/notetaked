@@ -1,6 +1,8 @@
 import Foundation
 
-/// 話者分離の調整値。方式ごとに効くものだけが使われる
+/// 話者分離の調整値。方式ごとに効くものだけが使われる。
+/// `minSpeakers`・`maxSpeakers`・`constrainedAssignment`・`mergeCosineSimilarity`は`notetaked eval`の計測用の口で、
+/// 本番の既定は使わない（既定はFluidAudioのまま。2026-12-14の測定では何も採らなかった）
 public struct DiarizerTuning: Sendable, Equatable {
     /// offline: クラスタリングの併合の距離。大きいほど併合して話者が減る
     public var clusteringThreshold: Double

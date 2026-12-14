@@ -40,7 +40,7 @@ public enum StageTwoRunner {
             only: Set(lines.map(\.utterance).filter { texts[$0] != nil }),
             startTimes: StageTwoPlan.finalStarts(records: records), keptFallbacks: live, timeout: timeout,
             progress: progress)
-        // ライブの1文が複数の確定版にまたがる時は、全ての行が不採用の時だけ、ライブのL1の文を行の境界で切り分けて倒す
+        // ライブの1文が複数の確定版にまたがる時は、不採用の行だけ、ライブのL1の文を行の境界で切り分けて倒す（行ごとに独立）
         // （切り分けは合成の結果が出揃ってから決まるので、合成の文脈には使わない）
         let slices = StageTwoPlan.liveSlices(
             records: records, eligible: Set(outcomes.filter { $0.value.usesLiveFallback }.keys))
