@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
             await appModel.shutdownDaemon()
+            appModel.stopListeningForControl()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

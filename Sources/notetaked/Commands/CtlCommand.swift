@@ -18,17 +18,31 @@ struct Ctl: ParsableCommand {
     var action: Action
 
     func run() throws {
-        if action == .status {
-            let desired = try JSONFile.read(CaptureDesiredState.self, from: CaptureStatePaths.captureDesiredURL)
-            let actual = try JSONFile.read(CaptureActualState.self, from: CaptureStatePaths.captureActualURL)
-            for line in AppControlStatusReport.lines(desired: desired, actual: actual) {
-                print(line)
-            }
-            return
+        switch action {
+        case .status: try printStatus()
+        case .start: try send(.start)
+        case .stop: try send(.stop)
+        case .rotate: try send(.rotate)
+        case .panel: try send(.panel)
         }
-        guard let command = AppControlCommand(rawValue: action.rawValue) else { return }
+    }
+
+    private func printStatus() throws {
+        let desired = try JSONFile.read(CaptureDesiredState.self, from: CaptureStatePaths.captureDesiredURL)
+        let actual = try JSONFile.read(CaptureActualState.self, from: CaptureStatePaths.captureActualURL)
+        for line in AppControlStatusReport.lines(desired: desired, actual: actual) {
+            print(line)
+        }
+    }
+
+    private func send(_ command: AppControlCommand) throws {
+        guard let token = AppControlToken.read(from: CaptureStatePaths.controlTokenURL) else {
+            FileHandle.standardError.write(
+                Data("Notetake.appが動いていない（\(CaptureStatePaths.controlTokenURL.path)が読めない）\n".utf8))
+            throw ExitCode.failure
+        }
         DistributedNotificationCenter.default().postNotificationName(
-            Notification.Name(AppControlCommand.notificationName), object: command.rawValue, userInfo: nil,
+            Notification.Name(AppControlCommand.notificationName), object: command.message(token: token), userInfo: nil,
             deliverImmediately: true)
         // 送った直後にprocessが終わると、distnotedへ渡る前に通知が落ちることがあるため、少し待つ
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))

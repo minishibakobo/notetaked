@@ -194,36 +194,50 @@ final class AppModel {
         serve.send(.stop)
     }
 
-    /// `notetaked ctl`が送るローカルの通知を受け付け始める。命令の解釈はCoreの`AppControlCommand`が行う
+    /// `notetaked ctl`が送るローカルの通知を受け付け始める。起動のたびにtokenを作ってファイルへ書き、
+    /// それを添えた命令だけを受ける。tokenを書けなければ受け付けない（誰でも送れる状態にしない）
     func startListeningForControl() {
+        let token: String
+        do {
+            token = try AppControlToken.generate()
+            try AppControlToken.write(token, to: CaptureStatePaths.controlTokenURL)
+        } catch {
+            ServeLog.write("control: tokenを用意できないため`ctl`を受け付けない: \(error)")
+            return
+        }
+        // 戻り値のtokenを捨てるのは、appの寿命の間ずっと登録しておくため（外す場面が無い）。leakではない
         _ = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name(AppControlCommand.notificationName), object: nil, queue: .main
         ) { [weak self] notification in
             // Notificationは非Sendableなので、命令の文字列だけを取り出して渡す
             let raw = notification.object as? String
             MainActor.assumeIsolated {
-                self?.handleControl(raw: raw)
+                self?.handleControl(message: raw, token: token)
             }
         }
     }
 
-    /// メニューの項目と同じ処理を、同じ有効無効の条件で行う。appは前面に出さない（`panel`だけは窓を開く）
-    private func handleControl(raw: String?) {
-        guard let command = AppControlCommand(notificationObject: raw) else {
-            ServeLog.write("control: 未知の命令を捨てた \(raw ?? "(文字列でない)")")
+    /// appの終了時にtokenのファイルを消す
+    func stopListeningForControl() {
+        AppControlToken.remove(at: CaptureStatePaths.controlTokenURL)
+    }
+
+    /// メニューの項目と同じ処理を、同じ有効無効の条件で行う。appは前面に出さない（`panel`だけは窓を開く）。
+    /// 捨てた入力はlogへ1行出すが、tokenは出さない
+    private func handleControl(message: String?, token: String) {
+        guard let command = AppControlCommand(message: message, token: token) else {
+            ServeLog.write("control: 認められない入力を捨てた \(AppControlCommand.rejectionLabel(message: message))")
+            return
+        }
+        guard command.isAccepted(by: recordingControls) else {
+            ServeLog.write("control: \(command.rawValue)は今の状態では受け付けない")
             return
         }
         switch command {
-        case .start where recordingControls.canStart:
-            startRecording()
-        case .stop where recordingControls.canStop:
-            stopRecording()
-        case .rotate where recordingControls.canRotate:
-            rotateRecording()
-        case .panel:
-            livePanelOpenRequests += 1
-        default:
-            ServeLog.write("control: \(command.rawValue)は今の状態では受け付けない")
+        case .start: startRecording()
+        case .stop: stopRecording()
+        case .rotate: rotateRecording()
+        case .panel: livePanelOpenRequests += 1
         }
     }
 
