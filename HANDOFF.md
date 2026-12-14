@@ -144,6 +144,8 @@
 
 Mac appを`make install-app`で入れ直し、実機のMacで確かめた。**確かめたのは`49690a0`のbuild（品質改修の前）**。品質改修（L3のライブへの倒し先、Dの句ごとの切り分け、L0の抑制、`Segment.runs`）は実機で未確認（下の「実機で未確認」）。そのため、下の「serveでのL3の二段目」は、今の二段目（`liveMatches` / `liveSlices`）を実機で動かした確認ではない。
 
+2026-12-15に、`main`（`679f2a2`、品質改修を含む）をこのMac（M4 Pro）へ`make install-app`で入れ替えた。確かめたのは、ビルドの警告ゼロ・署名・app / capture-daemon / serveの起動と`serve ready`・`notetaked ctl status`が応答する（停止中）ことまで。実マイクでの収録の通し（`runs`・L3の倒し先）は未実施で、下の「実機で未確認」のまま。
+
 - `rotate`の2連打（収録の記録が混ざらない）
 - 停止の即時性（`stop`の直後にcapture-daemonが止まる）
 - serveを`kill -9`した後の収録の再開（resume）
