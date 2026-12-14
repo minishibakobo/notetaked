@@ -28,7 +28,8 @@ struct Eval: AsyncParsableCommand {
             firstTextMS / finalLagMSは、合成の最初 / 最後の結果が届くまでのms（それぞれ流し始め / 音声の終わりから）。
             `batch-L3-stage1`: 収録後の2系統の一括認識（合成なし）の文のCER。
             `batch-L3`: そこへ二段目の合成をした文のCER。
-            `batch-L3-live`: 二段目へ、同じ音声を流したライブ（L1 / L2）の発話ごとの結果を反映した文のCER（反映の規則は`LiveAwareStageTwo`。今は規則が無く`batch-L3`と同じ値）。
+            `batch-L3-live`: 本番の二段目と同じ規則（`LiveAwareStageTwo`）で、同じ音声を流したライブ（L1 / L2）の発話ごとの文を反映した文のCER。
+            `batch-L3`の合成が不採用の発話のうち、時刻が1対1・多対1で対応するライブの文がある発話を、その文へ倒す。
             batchの時間の2列は `-`。
             `--repeat N`（N > 1）は、同じ測定をN回繰り返し、fixtureと層ごとに平均・最小・最大を出す。
             タブ区切りで `<fixture>\\t<layer>\\t<回数>\\t<cer平均>\\t<cer最小>\\t<cer最大>\\t<firstTextMSの平均・最小・最大の3列>\\t<finalLagMSの平均・最小・最大の3列>\\t<暫定文の数の平均>`。

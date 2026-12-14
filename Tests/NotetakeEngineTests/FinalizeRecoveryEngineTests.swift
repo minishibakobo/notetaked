@@ -849,6 +849,30 @@ final class FinalizeRecoveryEngineTests: XCTestCase {
         XCTAssertEqual(started.all, [1])
     }
 
+    func testStageTwoRunnerFallsBackToTheLiveSentenceWhenTheFusionIsKept() async throws {
+        let prefix = try await record()
+        let target = finalizer(fakeEngines())
+        try await target.finalize(prefix: prefix, speakers: nil, progress: noProgress)
+        // 候補に無い内容を足す出力は作りすぎ検査で不採用になる
+        let model = FakeFusionModel { _ in FusionReply(text: "候補のどこにも無い全く別の長い文章です", basis: .mixed) }
+
+        let report = try await StageTwoRunner.run(
+            prefix: prefix, info: try sessionInfo(prefix), archive: SessionArchive(),
+            fusion: FusionService(model: { model }), glossary: { Glossary() }, timeout: .seconds(10),
+            started: { _ in }, progress: { _ in })
+
+        XCTAssertEqual(report?.revisionCount, 2)
+        let revisions = try records(prefix).compactMap { record -> RevisionRecord? in
+            if case .revision(let revision) = record, revision.layer == .L3 { return revision }
+            return nil
+        }
+        XCTAssertEqual(revisions.map(\.text), ["いち", "に"], "一括認識の文（一つ目・二つ目）ではなく、ライブの文")
+        XCTAssertEqual(revisions.map(\.kept), ["rejected", "rejected"])
+        XCTAssertEqual(revisions.map(\.keptDetail), ["live", "live"])
+        let final = try text(prefix, "final.md")
+        XCTAssertTrue(final.contains("いち") && !final.contains("一つ目"))
+    }
+
     func testStageTwoRunnerDoesNothingAndCallsNoCallbackWhenNoLineRemains() async throws {
         let prefix = try await record()
         let target = finalizer(fakeEngines(), model: FakeFusionModel.echo())

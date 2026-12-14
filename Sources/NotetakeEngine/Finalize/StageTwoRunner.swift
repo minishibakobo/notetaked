@@ -32,13 +32,18 @@ public enum StageTwoRunner {
         let texts = StageTwoPlan.finalTexts(records: records)
         let run = FinalizedRuns.latestRun(in: records, device: info.device)
         await started(run)
+        // 合成が不採用なら、一括認識の文の代わりに対応するライブの文をL3の文にする。
+        // ライブの文を合成の副候補にも足す案は、tech-termsのL3をライブの水準まで悪化させた（docs/eval/2026-12-14-quality-gaps.md）ので採らない
+        let live = StageTwoPlan.liveMatches(records: records).mapValues(\.text)
         let outcomes = try await StageTwoFusion.run(
             candidatesURL: candidatesURL, fusion: fusion, glossary: glossary(),
             only: Set(lines.map(\.utterance).filter { texts[$0] != nil }),
-            startTimes: StageTwoPlan.finalStarts(records: records), timeout: timeout, progress: progress)
+            startTimes: StageTwoPlan.finalStarts(records: records), keptFallbacks: live, timeout: timeout,
+            progress: progress)
         let revisions = remaining.compactMap { line in
             outcomes[line.utterance]?.revisionRecord(
-                segment: line.utterance, l1Text: texts[line.utterance] ?? line.primary.text, layer: .L3)
+                segment: line.utterance, l1Text: texts[line.utterance] ?? line.primary.text, layer: .L3,
+                liveFallback: live[line.utterance])
         }
         try await archive.applyRevisions(revisions, prefix: prefix, in: directory)
         return Report(revisionCount: revisions.count, run: run)

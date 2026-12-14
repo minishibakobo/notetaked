@@ -238,7 +238,7 @@ enum EvalAudio {
         var stageOneText: String
         /// 二段目の合成をした文
         var stageTwoText: String
-        /// 二段目へライブの結果を反映した文（`LiveAwareStageTwo`）
+        /// 二段目へライブの結果を反映した文（`LiveAwareStageTwo`。`stageTwoText`の合成結果のうち不採用の発話を、対応するライブの文へ倒す）
         var stageTwoLiveText: String
     }
 
@@ -267,25 +267,25 @@ enum EvalAudio {
         }
         try CandidatesFile.write(lines, to: candidatesURL)
         let outcomes = try await StageTwoFusion.run(
-            candidatesURL: candidatesURL, fusion: FusionService(model: { model }), glossary: glossary, progress: { _ in })
+            candidatesURL: candidatesURL, fusion: FusionService(model: { model }), glossary: glossary,
+            progress: { _ in })
         for line in lines {
             if let outcome = outcomes[line.utterance] {
                 FileHandle.standardError.write(
                     Data("eval: L3 \(describe(outcome)) <- S: \(line.primary.text) / D: \(line.secondaries.map(\.text))\n".utf8))
             }
         }
-        let stageTwo = zip(lines, stageOne).map { line, text -> String in
-            if case .fused(let fused, _)? = outcomes[line.utterance] { return fused }
-            return text
+        func utterances(_ outcomes: [UUID: FusionOutcome]) -> [BatchUtterance] {
+            zip(zip(items, lines), stageOne).map { pair, text in
+                BatchUtterance(
+                    startMS: Int(pair.0.candidates[0].startMS), endMS: Int(pair.0.candidates[0].endMS),
+                    stageOneText: text, outcome: outcomes[pair.1.utterance])
+            }
         }
-        let utterances = zip(items, zip(stageOne, stageTwo)).map { item, texts in
-            BatchUtterance(
-                startMS: Int(item.candidates[0].startMS), endMS: Int(item.candidates[0].endMS),
-                stageOneText: texts.0, stageTwoText: texts.1)
-        }
+        let plain = utterances(outcomes)
         return BatchResult(
-            stageOneText: stageOne.joined(), stageTwoText: stageTwo.joined(),
-            stageTwoLiveText: LiveAwareStageTwo.text(batch: utterances, live: live))
+            stageOneText: stageOne.joined(), stageTwoText: LiveAwareStageTwo.text(batch: plain, live: []),
+            stageTwoLiveText: LiveAwareStageTwo.text(batch: plain, live: live))
     }
 
     /// 合成の結果を、採否と理由が分かる1行にする（L2 / L3が変わらない時の原因の切り分け用）

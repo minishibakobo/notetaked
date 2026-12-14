@@ -1,4 +1,6 @@
 import Foundation
+import NotetakeCore
+import NotetakeEngine
 
 /// ライブ（L1 / L2）が確定した1発話。時刻は音声の先頭からのms
 struct LiveUtterance: Equatable {
@@ -15,16 +17,32 @@ struct BatchUtterance: Equatable {
     var endMS: Int
     /// 合成なし（一段目）の文
     var stageOneText: String
-    /// 二段目の合成をした文
-    var stageTwoText: String
+    /// 二段目の合成の結果。結果が無い発話はnil
+    var outcome: FusionOutcome?
 }
 
-/// 層`batch-L3-live`の文。ライブの発話を、二段目の確定へどう反映するかの規則を持つ。
-/// 照合は音声の先頭からのmsで行う。本番の二段目（`timed.jsonl`の壁時計の範囲で、同じdevice・sourceのライブの`seg`と重ねる）とは
-/// 別の経路で、規則が同じ結果を出すかを実機のfixtureで確かめるための物差し。
-/// 今は規則を入れておらず、`batch-L3`と同じ文を返す（規則は別のtaskで入れる）
+/// 層`batch-L3-live`系の文。ライブの発話を二段目の確定へ反映する規則は、本番の二段目と同じ
+/// （照合は`StageTwoPlan.liveMatchIndices`、不採用の時の倒し先は`FusionOutcome.revisionRecord(liveFallback:)`）。
+/// 本番は`timed.jsonl`の壁時計の範囲で照合するが、評価は音声の先頭からのmsで照合する（起点が揃っていれば同じ規則）
 enum LiveAwareStageTwo {
+    /// 一括認識の発話ごとの、対応するライブの文（キーは`batch`の添字）
+    static func sentences(batch: [BatchUtterance], live: [LiveUtterance]) -> [Int: String] {
+        StageTwoPlan.liveSentences(
+            finals: batch.map { StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)) },
+            lives: live.map {
+                StageTwoPlan.LiveSentence(
+                    span: StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)), text: $0.l2Text ?? $0.l1Text)
+            })
+    }
+
+    /// 発話の文をつないだ文。合成が不採用で、対応するライブの文があれば、一括認識の文の代わりにそれを使う
     static func text(batch: [BatchUtterance], live: [LiveUtterance]) -> String {
-        batch.map(\.stageTwoText).joined()
+        let sentences = sentences(batch: batch, live: live)
+        return batch.enumerated().map { index, utterance -> String in
+            guard let outcome = utterance.outcome else { return utterance.stageOneText }
+            return outcome.revisionRecord(
+                segment: UUID(), l1Text: utterance.stageOneText, layer: .L3, liveFallback: sentences[index]
+            ).text
+        }.joined()
     }
 }

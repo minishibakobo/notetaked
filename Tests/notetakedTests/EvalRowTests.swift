@@ -1,4 +1,6 @@
 import Foundation
+import NotetakeCore
+import NotetakeEngine
 import Testing
 
 @testable import notetaked
@@ -44,10 +46,38 @@ import Testing
         #expect(spoken[1].cer == 0)
     }
 
-    @Test func batchLiveLayerEqualsBatchL3UntilTheLiveRuleExists() {
-        let batch = [BatchUtterance(startMS: 0, endMS: 1000, stageOneText: "ABC", stageTwoText: "abc")]
-        let live = [LiveUtterance(startMS: 0, endMS: 1000, l1Text: "ab", l2Text: "ab")]
-        #expect(LiveAwareStageTwo.text(batch: batch, live: live) == "abc")
+    private static func batch(_ stageOne: String, _ outcome: FusionOutcome?, start: Int = 0, end: Int = 1_000)
+        -> BatchUtterance
+    {
+        BatchUtterance(startMS: start, endMS: end, stageOneText: stageOne, outcome: outcome)
+    }
+
+    @Test func aKeptBatchUtteranceFallsBackToTheMatchingLiveSentenceAndAFusedOneDoesNot() {
+        let live = [
+            LiveUtterance(startMS: 0, endMS: 1_000, l1Text: "ライブ一L1", l2Text: "ライブ一"),
+            LiveUtterance(startMS: 1_000, endMS: 2_000, l1Text: "ライブ二L1", l2Text: nil),
+            LiveUtterance(startMS: 2_000, endMS: 3_000, l1Text: "ライブ三", l2Text: "ライブ三"),
+        ]
+        let batch = [
+            Self.batch("一括一", .kept(reason: .rejected), start: 0, end: 1_000),
+            Self.batch("一括二", .kept(reason: .failed("x")), start: 1_000, end: 2_000),
+            Self.batch("一括三", .fused(text: "合成三", basis: .speech), start: 2_000, end: 3_000),
+        ]
+        #expect(LiveAwareStageTwo.text(batch: batch, live: live) == "ライブ一ライブ二L1合成三")
+    }
+
+    @Test func withoutLiveSentencesTheLayerIsTheBatchStageTwoText() {
+        let batch = [Self.batch("一括", .kept(reason: .rejected)), Self.batch("二括", nil, start: 1_000, end: 2_000)]
+        #expect(LiveAwareStageTwo.text(batch: batch, live: []) == "一括二括")
+    }
+
+    @Test func aLiveSentenceSplitAcrossTwoBatchUtterancesIsNotUsed() {
+        let live = [LiveUtterance(startMS: 0, endMS: 2_000, l1Text: "ライブ", l2Text: nil)]
+        let batch = [
+            Self.batch("前", .kept(reason: .rejected), start: 0, end: 1_000),
+            Self.batch("後", .kept(reason: .rejected), start: 1_000, end: 2_000),
+        ]
+        #expect(LiveAwareStageTwo.text(batch: batch, live: live) == "前後")
     }
 
     @Test func repeatSummaryKeepsMeanMinMaxAndSkipsMissingValues() throws {

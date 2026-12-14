@@ -184,6 +184,22 @@ final class StageTwoFusionTests: XCTestCase {
         XCTAssertEqual(requests.map(\.context), [[], ["一番目の文。"], ["一番目の文。", "二番目の文。"]])
     }
 
+    func testKeptFallbackSentencesReplaceTheKeptLinesInTheContextOfTheNextOnes() async throws {
+        let url = temporaryURL()
+        let first = UUID()
+        try CandidatesFile.write(
+            [line("一番目の一括認識", start: 0, id: first, fused: CandidateFusion(kept: "rejected")), line("二番目の文", start: 10_000)],
+            to: url)
+        let model = FakeFusionModel { FusionReply(text: $0.primary.text, basis: .speech) }
+
+        _ = try await StageTwoFusion.run(
+            candidatesURL: url, fusion: FusionService(model: { model }), glossary: Glossary(),
+            keptFallbacks: [first: "一番目のライブ"], progress: { _ in })
+
+        let requests = await model.requests
+        XCTAssertEqual(requests.map(\.context), [["一番目のライブ"]])
+    }
+
     func testContextFollowsTheGivenCommonTimesInsteadOfEachSourcesAudioOffsets() async throws {
         let url = temporaryURL()
         let (mic, system) = (UUID(), UUID())

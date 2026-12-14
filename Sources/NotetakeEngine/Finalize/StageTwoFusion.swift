@@ -19,11 +19,13 @@ public enum StageTwoFusion {
     /// - Parameter startTimes: 発話の時系列順に使う、発話ごとの共通の時刻。無い発話は候補の`startMS`
     ///   （sourceごとの音声先頭からのms）で並べる。mic / systemは音声の始点が違うので、呼び出し側が
     ///   取り込み済みの壁時計の時刻を渡す
+    /// - Parameter keptFallbacks: 発話ごとの、合成が不採用の時にL3の文にするライブの文。
+    ///   不採用の発話の直前の文脈は、一括認識の文ではなくこの文にする（確定する文と文脈を揃える）
     /// - Parameter timeout: 1件ごとのmodelの待ち
     /// - Parameter progress: 結果が出た行の割合（0...1）。済んでいる行は数えない
     public static func run(
         candidatesURL: URL, fusion: FusionService, glossary: Glossary, only: Set<UUID>? = nil,
-        startTimes: [UUID: Int64] = [:], timeout: Duration = .seconds(10),
+        startTimes: [UUID: Int64] = [:], keptFallbacks: [UUID: String] = [:], timeout: Duration = .seconds(10),
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [UUID: FusionOutcome] {
         let model = await fusion.currentModel()
@@ -56,7 +58,9 @@ public enum StageTwoFusion {
             let sentence: String
             switch outcome {
             case .fused(let text, _): sentence = text
-            case .kept: sentence = line.primary.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .kept:
+                let fallback = outcome.usesLiveFallback ? keptFallbacks[line.utterance] : nil
+                sentence = (fallback ?? line.primary.text).trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if !sentence.isEmpty { sentences.append(sentence) }
         }

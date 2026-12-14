@@ -30,6 +30,25 @@ final class FusionRecordTests: XCTestCase {
         XCTAssertEqual(record, RevisionRecord(segment: id, layer: .L3, text: "合成後", basis: "speech"))
     }
 
+    func testKeptOutcomeWithALiveFallbackUsesTheLiveSentenceAndMarksItInTheDetail() {
+        let record = FusionOutcome.kept(reason: .failed("timeout")).revisionRecord(
+            segment: id, l1Text: "一括の文", layer: .L3, liveFallback: "ライブの文")
+        XCTAssertEqual(
+            record, RevisionRecord(segment: id, layer: .L3, text: "ライブの文", kept: "failed", keptDetail: "live"))
+    }
+
+    func testUnavailableOutcomeKeepsTheBatchSentenceEvenWithALiveFallback() {
+        let record = FusionOutcome.kept(reason: .unavailable).revisionRecord(
+            segment: id, l1Text: "一括の文", layer: .L3, liveFallback: "ライブの文")
+        XCTAssertEqual(record, RevisionRecord(segment: id, layer: .L3, text: "一括の文", kept: "unavailable"))
+    }
+
+    func testFusedOutcomeIgnoresTheLiveFallback() {
+        let record = FusionOutcome.fused(text: "合成後", basis: .speech).revisionRecord(
+            segment: id, l1Text: "一括の文", layer: .L3, liveFallback: "ライブの文")
+        XCTAssertEqual(record, RevisionRecord(segment: id, layer: .L3, text: "合成後", basis: "speech"))
+    }
+
     func testOutcomeRoundTripsThroughCandidateFusion() {
         let outcomes: [FusionOutcome] = [
             .fused(text: "文", basis: .dictation), .kept(reason: .unavailable), .kept(reason: .failed("説明: x")),

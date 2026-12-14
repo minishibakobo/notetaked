@@ -65,4 +65,134 @@ public enum StageTwoPlan {
             return !settled.contains(line.utterance)
         }
     }
+
+    // MARK: - ライブの文との照合
+
+    /// 時刻の範囲（半開区間`[start, end)`）。ms単位なら起点は問わず、照合する2組が同じ起点であればよい
+    public struct Span: Equatable, Sendable {
+        public var start: Int64
+        public var end: Int64
+
+        public init(start: Int64, end: Int64) {
+            self.start = start
+            self.end = end
+        }
+
+        var duration: Int64 { max(0, end - start) }
+
+        func overlap(with other: Span) -> Int64 {
+            max(0, min(end, other.end) - max(start, other.start))
+        }
+
+        /// 重なりが短い方の長さの半分以上か（端が1msだけ触れる別の発話を同じ発話にしない）
+        func belongs(to other: Span) -> Bool {
+            let overlap = overlap(with: other)
+            return overlap > 0 && overlap * 2 >= min(duration, other.duration)
+        }
+    }
+
+    /// ライブの1発話。`text`はライブの合成（L2）の文で、まだ届いていなければL1の文
+    public struct LiveSentence: Equatable, Sendable {
+        public var span: Span
+        public var text: String
+
+        public init(span: Span, text: String) {
+            self.span = span
+            self.text = text
+        }
+    }
+
+    /// 確定版の発話に対応するライブの文。`segments`は、つないだライブの`seg`のid（開始の昇順）
+    public struct LiveMatch: Equatable, Sendable {
+        public var text: String
+        public var segments: [UUID]
+    }
+
+    /// 確定版の発話（`finals`）ごとに、対応するライブの文の添字（`lives`の中の、開始の昇順）を返す（キーは`finals`の添字）。
+    /// 対応づけは1対1と多対1（ライブの複数の文が1つの確定版に収まる）だけ。
+    /// 確定版は話者の交代で割れ、ライブは無音で区切るので、区切りが違う。1つのライブの文が複数の確定版にまたがる時は、
+    /// どの確定版にも文を割り振れない（割り振ると、他の発話の文が混ざる）ので対応づけず、今の動き（一括認識の文）にする。
+    /// ライブの文が確定版の一部しか覆わない時（ライブが取りこぼした）も、欠けた文になるので対応づけない
+    public static func liveMatchIndices(finals: [Span], lives: [LiveSentence]) -> [Int: [Int]] {
+        var assigned: [Int: [Int]] = [:]
+        var split: Set<Int> = []
+        for (j, live) in lives.enumerated() where !isBlank(live.text) {
+            let owners = finals.indices.filter { finals[$0].belongs(to: live.span) }
+            if owners.count > 1 { split.formUnion(owners) }
+            if owners.count == 1 { assigned[owners[0], default: []].append(j) }
+        }
+        var matched: [Int: [Int]] = [:]
+        for (i, indices) in assigned where !split.contains(i) {
+            let overlapped = indices.reduce(Int64(0)) { $0 + finals[i].overlap(with: lives[$1].span) }
+            let liveDuration = indices.reduce(Int64(0)) { $0 + lives[$1].span.duration }
+            guard overlapped * 2 >= finals[i].duration, overlapped * 2 >= liveDuration else { continue }
+            matched[i] = indices.sorted { lives[$0].span.start < lives[$1].span.start }
+        }
+        return matched
+    }
+
+    /// `liveMatchIndices`で対応したライブの文をつないだ文（キーは`finals`の添字）
+    public static func liveSentences(finals: [Span], lives: [LiveSentence]) -> [Int: String] {
+        liveMatchIndices(finals: finals, lives: lives).mapValues { indices in
+            join(indices.map { lives[$0].text.trimmingCharacters(in: .whitespacesAndNewlines) })
+        }
+    }
+
+    /// `timed.jsonl`の記録から、取り込み済みの確定版の発話ごとの、対応するライブの文。
+    /// 同じdevice・sourceのライブの`seg`（`pass`の無いもの）と、壁時計（`start + clockOffsetMS`）で照合する。
+    /// ライブの文は、L2の改訂があればその文、無ければL1の文
+    public static func liveMatches(records: [Record]) -> [UUID: LiveMatch] {
+        let runs = FinalizedRuns(records: records)
+        var l2Texts: [UUID: String] = [:]
+        for case .revision(let revision) in records where revision.layer == .L2 && !isBlank(revision.text) {
+            l2Texts[revision.segment] = revision.text
+        }
+        struct Key: Hashable {
+            var device: String
+            var source: Source
+        }
+        var finals: [Key: [Segment]] = [:]
+        var lives: [Key: [Segment]] = [:]
+        for case .segment(let segment) in records {
+            let key = Key(device: segment.device, source: segment.source)
+            if segment.pass == .final {
+                if runs.includes(.segment(segment)) { finals[key, default: []].append(segment) }
+            } else if segment.pass == nil {
+                lives[key, default: []].append(segment)
+            }
+        }
+        func span(_ segment: Segment) -> Span {
+            Span(start: segment.start + segment.clockOffsetMS, end: segment.end + segment.clockOffsetMS)
+        }
+        var matches: [UUID: LiveMatch] = [:]
+        for (key, finalSegments) in finals {
+            guard let liveSegments = lives[key] else { continue }
+            let sentences = liveSegments.map { LiveSentence(span: span($0), text: l2Texts[$0.id] ?? $0.text) }
+            let matched = liveMatchIndices(finals: finalSegments.map(span), lives: sentences)
+            for (index, indices) in matched {
+                matches[finalSegments[index].id] = LiveMatch(
+                    text: join(indices.map { sentences[$0].text.trimmingCharacters(in: .whitespacesAndNewlines) }),
+                    segments: indices.map { liveSegments[$0].id })
+            }
+        }
+        return matches
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 文をつなぐ。日本語は区切りなし、英数字どうしが隣り合う所だけ空白を入れる
+    private static func join(_ sentences: [String]) -> String {
+        var result = ""
+        for sentence in sentences {
+            if let last = result.last, let first = sentence.first, last.isASCII, first.isASCII,
+                last.isLetter || last.isNumber, first.isLetter || first.isNumber
+            {
+                result += " "
+            }
+            result += sentence
+        }
+        return result
+    }
 }
