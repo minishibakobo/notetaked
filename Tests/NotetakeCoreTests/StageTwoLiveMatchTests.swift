@@ -322,3 +322,38 @@ private func span(_ start: Int64, _ end: Int64) -> StageTwoPlan.Span {
 
     #expect(slices == [0: "あ隙", 1: "い"])
 }
+
+// MARK: - 別のライブの文の分を、行から消さない
+
+@Test func aRowAlsoOverlappedByAnotherLiveSentenceIsNotFallenBackButItsNeighborMay() {
+    // 確定版A 0〜10秒・B 10〜14秒。ライブk 0〜5秒（Aだけ）、ライブj 6〜14秒（AとBにまたがる）
+    let k = StageTwoPlan.LiveRuns(span: span(0, 5_000), runs: [run("kの文", 0, 5_000 - 1)])
+    let j = StageTwoPlan.LiveRuns(
+        span: span(6_000, 14_000), runs: [run("jのA側", 6_000, 10_000), run("jのB側", 10_000, 14_000)])
+
+    let slices = StageTwoPlan.liveSlices(
+        finals: [span(0, 10_000), span(10_000, 14_000)], lives: [k, j], eligible: [0, 1], matched: [])
+
+    #expect(slices == [1: "jのB側"])
+}
+
+@Test func aSliceCoveringLessThanHalfOfTheRowIsNotUsed() {
+    // ライブは0〜10秒。確定版Aは0〜4秒で、runが覆うのは0〜1秒だけ（取りこぼし）
+    let live = StageTwoPlan.LiveRuns(
+        span: span(0, 10_000), runs: [run("あ", 0, 1_000), run("い", 4_000, 7_000), run("う", 7_000, 10_000)])
+
+    let slices = StageTwoPlan.liveSlices(
+        finals: [span(0, 4_000), span(4_000, 10_000)], lives: [live], eligible: [0, 1], matched: [])
+
+    #expect(slices == [1: "いう"])
+}
+
+@Test func aSingleRunThatCoversTheWholeLiveSentenceIsNotSlicedOrUsedForAOneToOneRow() {
+    let whole = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [run("全部", 0, 6_000)])
+    let oneToOne = [StageTwoPlan.LiveSentence(span: span(0, 5_000), text: "あいう", runs: [run("全部", 0, 5_000)])]
+
+    #expect(
+        StageTwoPlan.liveSlices(finals: [span(0, 3_000), span(3_000, 6_000)], lives: [whole], eligible: [0, 1], matched: [])
+            .isEmpty)
+    #expect(StageTwoPlan.liveSentences(finals: [span(0, 4_000), span(4_000, 8_000)], lives: oneToOne).isEmpty)
+}

@@ -89,7 +89,7 @@ public enum DualBatchRecognizer {
     /// （組にする時の「Dの8割以上が収まる句にだけ付ける」規則が、またがるDを外す）
     static func sliced(_ phrase: TranscribedPhrase, by speechSpans: [StageTwoPlan.Span]) -> [TranscribedPhrase] {
         guard phrase.runs.count > 1, let first = phrase.runs.first, speechSpans.count > 1 else { return [phrase] }
-        let span = StageTwoPlan.Span(start: first.startMS, end: phrase.runs.map(\.endMS).max() ?? first.endMS)
+        let span = StageTwoPlan.Span(start: phrase.runs.map(\.startMS).min() ?? first.startMS, end: phrase.runs.map(\.endMS).max() ?? first.endMS)
         guard !phrase.runs.contains(where: { $0.startMS <= span.start && $0.endMS >= span.end }) else { return [phrase] }
         let assigned = StageTwoPlan.assignRuns(phrase.runs, in: span, rows: speechSpans)
         guard assigned.count > 1 else { return [phrase] }

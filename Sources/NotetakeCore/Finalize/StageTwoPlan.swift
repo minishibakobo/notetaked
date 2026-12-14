@@ -174,9 +174,14 @@ public enum StageTwoPlan {
     /// `row`でない行に割り当たったrunを`row`へ動かさない（その語は、その行が自分の文として持っている）。
     /// runが無ければnil
     private static func runsText(of live: LiveSentence, row: Int, rows: [Span]) -> String? {
-        guard !live.runs.isEmpty else { return nil }
+        guard !live.runs.isEmpty, !hasWholeSpanRun(live.runs, in: live.span) else { return nil }
         return assign(live.runs, in: live.span, rows: rows)[row, default: ""]
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 発話全体と同じ範囲のrun（時刻が無く、発話の範囲が入っているrun）があるか。あれば、runの時刻で行を決められない
+    private static func hasWholeSpanRun(_ runs: [TranscriptRun], in span: Span) -> Bool {
+        runs.contains { $0.startMS <= span.start && $0.endMS >= span.end }
     }
 
     /// 各runを、`liveSpan`に重なる確定版のうち、runに最も重なる確定版へ割り当てる（行ごとの文）。
@@ -230,7 +235,10 @@ public enum StageTwoPlan {
     ///   またがる確定版（owner）でも倒してよい確定版でもない行に割り当たったrunは捨てる（隣の行へ動かさない）。
     ///   どの確定版にも重ならないrun（行と行の隙間）は、最も近い確定版へ入れる。
     ///   切り出した文が空になる行は倒さない。runが無いライブの文は使わない。
-    ///   複数のrunのうち発話全体と同じ範囲のrunがあれば、時刻が頼れないので使わない
+    ///   発話全体と同じ範囲のrunがあれば、時刻が頼れないので使わない。
+    ///   行に`neighborOverlapToleranceMS`を超えて重なるライブの文が、このライブの文のほかにもある行は倒さない
+    ///   （その別のライブの文の分が、この行のL3から消えるため）。切れ端のrunが覆う時間が行の長さの半分に満たない行も倒さない
+    ///   （ライブがその行の大半を取りこぼした、またはrunの時刻がずれた）
     public static func liveSlices(
         finals: [Span], lives: [LiveRuns], eligible: Set<Int>, matched: Set<Int>
     ) -> [Int: String] {
@@ -239,20 +247,26 @@ public enum StageTwoPlan {
         for (j, live) in lives.enumerated() where !live.runs.isEmpty {
             let owners = finals.indices.filter { finals[$0].belongs(to: live.span) }
             guard owners.count >= 2 else { continue }
-            if live.runs.count > 1, live.runs.contains(where: { $0.startMS <= live.span.start && $0.endMS >= live.span.end }) {
-                continue
-            }
+            if hasWholeSpanRun(live.runs, in: live.span) { continue }
             rows[j] = owners
             for owner in owners { claimed[owner, default: 0] += 1 }
         }
         var slices: [Int: String] = [:]
         for (j, owners) in rows {
-            let texts = assign(lives[j].runs, in: lives[j].span, rows: finals)
+            let assigned = assignRuns(lives[j].runs, in: lives[j].span, rows: finals)
             // 各行を独立に扱う。倒してよい行だけが切れ端を受け取り、採用された行・既に対応した行・2つのライブの文が
-            // 取り合う行は触らない（その行のrunは捨てる）。切れ端が空になる行だけ倒さない
+            // 取り合う行は触らない（その行のrunは捨てる）
             for owner in owners where eligible.contains(owner) && !matched.contains(owner) && claimed[owner] == 1 {
-                let text = texts[owner, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { slices[owner] = text }
+                let runs = assigned[owner, default: []]
+                let text = runs.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                let covered = runs.reduce(Int64(0)) {
+                    $0 + finals[owner].overlap(with: Span(start: $1.startMS, end: $1.endMS))
+                }
+                // 行に重なるライブの文がこの1つだけで、そのrunが行の半分以上を覆う時だけ倒す
+                let lone = lives.indices.allSatisfy {
+                    $0 == j || finals[owner].overlap(with: lives[$0].span) <= neighborOverlapToleranceMS
+                }
+                if !text.isEmpty, lone, covered * 2 >= finals[owner].duration { slices[owner] = text }
             }
         }
         return slices
