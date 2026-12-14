@@ -101,6 +101,18 @@ import Testing
     #expect(clock.anchor(forBufferStartingAt: 0, wallClockMS: 1_000) == CaptureAnchor(sample: 0, ms: 1_000))
 }
 
+@Test func sessionInfoWithoutPlatformIsReadAsMacAndPlatformRoundTrips() throws {
+    let old = Data(
+        #"{"output_directory":"/o","device":"mac-1","device_name":"山田のMac","owner":"山田太郎"}"#.utf8)
+    #expect(try JSONDecoder().decode(CaptureSessionInfo.self, from: old).platform == .mac)
+
+    let iphone = CaptureSessionInfo(
+        outputDirectory: "/o", device: "ios-1", deviceName: "iPhone", owner: "山田太郎", platform: .ios)
+    let encoded = try JSONEncoder().encode(iphone)
+    #expect(String(decoding: encoded, as: UTF8.self).contains("\"platform\":\"ios\""))
+    #expect(try JSONDecoder().decode(CaptureSessionInfo.self, from: encoded) == iphone)
+}
+
 @Test func sessionInfoUsesSnakeCaseKeysAndRawAudioPaths() throws {
     let info = CaptureSessionInfo(
         outputDirectory: "/Users/example/Downloads", device: "mac-1", deviceName: "山田のMac", owner: "山田太郎")

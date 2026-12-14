@@ -1,7 +1,7 @@
 import NotetakeCore
 import SwiftUI
 
-/// 状態セクションの中身。音量グラフ・判定の文言・Macとの接続・未送信の件数を出す。
+/// 状態セクションの中身。音量グラフ・判定の文言を出す。
 /// 値はすべてMobileModelが持つ実データから作る。停止中は前の値を残さず、取り込み中でない旨だけを出す。
 struct StatusArea: View {
     let model: MobileModel
@@ -27,14 +27,6 @@ struct StatusArea: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            infoRow(title: "Mac", value: peerStatusText)
-            if let peer = model.peerIndicator {
-                Text(peer.text)
-                    .font(.footnote)
-                    .foregroundStyle(peer.severity.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            infoRow(title: "未送信", value: "\(model.pendingCount)件")
         }
     }
 
@@ -69,27 +61,5 @@ struct StatusArea: View {
 
     private func sinceText(nowMS: Int64) -> String {
         "文字: \(StatusClockText.text(atMS: model.lastTextAtMS))"
-    }
-
-    /// 左に項目名、右に値。狭い画面では値を折り返して切らさない
-    private func infoRow(title: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title)
-            Spacer(minLength: 8)
-            Text(value)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var peerStatusText: String {
-        switch model.peerState {
-        case .idle: return "未接続"
-        case .browsing: return "検索中…"
-        case .connecting(let name): return "接続試行中: \(name)"
-        case .connected(let name): return "接続済み: \(name)"
-        case .failed(let reason): return "エラー: \(reason)"
-        }
     }
 }

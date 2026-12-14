@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import NotetakeCore
+import NotetakeEngine
 
 #if canImport(Speech)
 import Speech
@@ -31,14 +32,14 @@ struct Serve: AsyncParsableCommand {
     var startImmediately = false
 
     @Option(
-        name: .customLong("pair-code"),
-        help: "6-digit pairing code: starts the iPhone/Watch peer listener on launch")
-    var pairCode: String?
-
-    @Option(
         name: .customLong("input-device"),
         help: "Pin mic input to this device UID if connected (optional; falls back to OS default)")
     var inputDeviceUID: String?
+
+    @Option(
+        name: .customLong("glossary"),
+        help: "Glossary JSON (terms for the fusion LLM). Defaults to ~/Library/Application Support/Notetake/glossary.json")
+    var glossaryPath: String?
 
     func run() async throws {
         #if canImport(Speech)
@@ -48,7 +49,7 @@ struct Serve: AsyncParsableCommand {
         guard control == "stdio" else {
             throw ValidationError("--control must be stdio")
         }
-        guard let sourceOption = ServeSession.SourceOption(rawValue: source) else {
+        guard let sourceOption = ServeSourceOption(rawValue: source) else {
             throw ValidationError("--source must be mic, system, or both")
         }
         try await runServe(sourceOption: sourceOption)
@@ -58,8 +59,18 @@ struct Serve: AsyncParsableCommand {
     }
 
     #if canImport(Speech)
+    /// 用語集は、設定の`glossary.json`の用語と、ownerと過去の収録の話者の名前。収録の始めと二段目の始めに引き直す。
+    /// 読めない用語集は空として続け、理由をstderr（serve.log）へ出す
+    private static func glossaryProvider(glossaryURL: URL, owner: String, outputDirectory: URL) -> @Sendable () -> Glossary {
+        {
+            GlossaryBuilder.load(glossaryURL: glossaryURL, owner: owner, outputDirectory: outputDirectory) { reason in
+                FileHandle.standardError.write(Data("serve: \(reason)\n".utf8))
+            }
+        }
+    }
+
     @available(macOS 26, iOS 26, *)
-    private func runServe(sourceOption: ServeSession.SourceOption) async throws {
+    private func runServe(sourceOption: ServeSourceOption) async throws {
         let outputURL = URL(fileURLWithPath: outputDirectory)
         try FileManager.default.createDirectory(
             at: outputURL, withIntermediateDirectories: true)
@@ -68,7 +79,16 @@ struct Serve: AsyncParsableCommand {
         try? Heartbeat.write(to: CaptureStatePaths.processHeartbeatURL)
 
         let selectedLocale = Locale(identifier: locale)
-        try await Transcriber.ensureAssets(locale: selectedLocale)
+        try await SystemLiveRecognizer.ensureAssets(locale: selectedLocale)
+        // Dの資材（OSが管理するSpeechの資材）。無くてもSだけで動かす
+        var liveMode = DualLiveRecognizer.Mode.dual
+        var startupLogs: [String] = []
+        do {
+            try await SystemLiveRecognizer.ensureDictationAssets(locale: selectedLocale)
+        } catch {
+            liveMode = .single
+            startupLogs.append("Dの資材を用意できないため、Sだけでライブの文字起こしをする: \(error)")
+        }
 
         guard let executable = Bundle.main.executableURL else {
             throw ValidationError("cannot locate the notetaked executable to run finalize")
@@ -77,6 +97,14 @@ struct Serve: AsyncParsableCommand {
         let device = DeviceIdentity.load()
         let archive = SessionArchive()
         let stdioControl = StdioControl()
+        let glossaryURL = glossaryPath.map { URL(fileURLWithPath: $0) } ?? GlossaryStore.defaultURL
+        let glossaryProvider = Self.glossaryProvider(glossaryURL: glossaryURL, owner: owner, outputDirectory: outputURL)
+        let fusion = FusionService(model: { FoundationModelFuser.makeIfAvailable() })
+        if !(await fusion.modelAvailable()) {
+            startupLogs.append(
+                "合成のmodelが使えないため、合成なしで動かす（全ての発話をL1のまま残す）: "
+                    + (FoundationModelFuser.unavailabilityReason() ?? "理由不明"))
+        }
         let finalizer = FinalizeQueue(
             dependencies: FinalizeQueue.Dependencies(
                 archive: archive, deviceID: device.id, rawBase: URL(fileURLWithPath: NSTemporaryDirectory()),
@@ -90,21 +118,25 @@ struct Serve: AsyncParsableCommand {
                 readActual: { try? JSONFile.read(CaptureActualState.self, from: CaptureStatePaths.captureActualURL) },
                 now: Date.init,
                 sleep: { try await Task.sleep(for: .seconds($0)) },
-                emit: { await stdioControl.send($0) }))
+                emit: { await stdioControl.send($0) },
+                fusion: fusion, glossary: glossaryProvider))
         let session = ServeSession(
             outputDirectory: outputURL, owner: owner, sourceOption: sourceOption,
-            locale: selectedLocale, control: stdioControl, device: device,
-            archive: archive, finalizer: finalizer, inputDeviceUID: inputDeviceUID)
+            control: stdioControl, device: device,
+            archive: archive, finalizer: finalizer, inputDeviceUID: inputDeviceUID,
+            glossary: glossaryProvider, files: DiskCaptureStateFiles(),
+            liveFactory: SystemServeLiveFactory(
+                outputDirectory: outputURL, owner: owner, locale: selectedLocale,
+                device: device, archive: archive, mode: liveMode, fusion: fusion))
 
         await stdioControl.send(
             .status(StatusEvent(recording: false, sources: [], outputDirectory: outputURL.path)))
+        for line in startupLogs {
+            await stdioControl.send(.log(line))
+        }
 
         await session.resumeIfRecording()
         await session.recoverFinalizations()
-
-        if let pairCode {
-            await session.handle(.pairCode(pairCode))
-        }
 
         let sigintSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
         sigintSource.setEventHandler {

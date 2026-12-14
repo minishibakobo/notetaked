@@ -100,3 +100,65 @@ private func phrase(_ text: String, _ start: Int64, _ end: Int64) -> Transcribed
     #expect(CaptureSessionPaths.finalizeResultURL(sessionDirectory: directory).path == "/tmp/raw/p/finalize.json")
     #expect(CaptureSessionPaths.finalizeAttemptsURL(sessionDirectory: directory).path == "/tmp/raw/p/finalize-attempts")
 }
+
+// MARK: - 方位
+
+private let east = Direction(azimuthDeg: 90, confidence: 0.8)
+private let south = Direction(azimuthDeg: 180, confidence: 0.6)
+
+/// sample 0が1_000_000msの単一のanchor。方位は1秒（16_000 sample）ごとの行
+private func directionTimeline(_ spans: [(Int64, Int64, Direction)]) -> CaptureTimeline {
+    CaptureTimeline(
+        lines: [.anchor(CaptureAnchor(sample: 0, ms: 1_000_000)), .device(sample: 0, device: .test)]
+            + spans.map { .direction(sample: $0.0, endSample: $0.1, direction: $0.2) })
+}
+
+private func utterances(timeline: CaptureTimeline) throws -> [FinalizeUtterance] {
+    try FinalizeAssembler.sourceResult(
+        source: .mic, phrases: [phrase("前", 0, 3_000), phrase("後", 3_000, 5_000)], turns: [], centroids: [:],
+        timeline: timeline, levelDBFS: { _ in 0 }, fallbackInput: usb
+    ).utterances
+}
+
+@Test func assemblerGivesEachUtteranceTheDirectionThatOverlapsItLongest() throws {
+    // 0〜1秒が東、1〜3秒が南、3〜5秒が東。発話「前」(0〜3秒)は南が2秒で最長、「後」(3〜5秒)は東
+    let result = try utterances(
+        timeline: directionTimeline([(0, 16_000, east), (16_000, 48_000, south), (48_000, 80_000, east)]))
+
+    #expect(result.map(\.direction) == [south, east])
+}
+
+@Test func assemblerLeavesTheDirectionEmptyWithoutDirectionLines() throws {
+    let result = try utterances(timeline: directionTimeline([]))
+
+    #expect(result.map(\.direction) == [nil, nil])
+}
+
+@Test func assemblerIgnoresDirectionLinesThatDoNotOverlapTheUtterance() throws {
+    let result = try utterances(timeline: directionTimeline([(160_000, 176_000, east)]))
+
+    #expect(result.map(\.direction) == [nil, nil])
+}
+
+@Test func assemblerPicksTheEarlierDirectionOnATie() throws {
+    let result = try FinalizeAssembler.sourceResult(
+        source: .mic, phrases: [phrase("発話", 0, 2_000)], turns: [], centroids: [:],
+        timeline: directionTimeline([(0, 16_000, east), (16_000, 32_000, south)]), levelDBFS: { _ in 0 },
+        fallbackInput: usb
+    ).utterances
+
+    #expect(result.map(\.direction) == [east])
+}
+
+@Test func utteranceWithoutADirectionEncodesTheSameAsBeforeAndOldFilesStillDecode() throws {
+    let plain = FinalizeUtterance(
+        id: UUID(), speaker: nil, start: 1, end: 2, text: "発話", confidence: nil, levelDBFS: -20, input: .test)
+    let data = try JSONEncoder().encode(plain)
+    #expect(!String(decoding: data, as: UTF8.self).contains("direction"))
+    #expect(try JSONDecoder().decode(FinalizeUtterance.self, from: data).direction == nil)
+
+    let directed = FinalizeUtterance(
+        id: UUID(), speaker: nil, start: 1, end: 2, text: "発話", confidence: nil, levelDBFS: -20, input: .test,
+        direction: east)
+    #expect(try JSONDecoder().decode(FinalizeUtterance.self, from: JSONEncoder().encode(directed)) == directed)
+}

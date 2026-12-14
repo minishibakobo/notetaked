@@ -2,7 +2,15 @@ import AVFoundation
 import Foundation
 
 /// Watch受信モードの無音再生。`.playback` + `.mixWithOthers`で無音を繰り返し再生し、背面で生き続ける。
-/// iPhoneのmic収録中は呼び出し側が`stop()`する（`Recorder`のaudio sessionの設定は変えない）
+///
+/// iPhoneのmic収録中も止めない（Watchの小片を受け取り続けるため）。mic収録は`AVCaptureSession`が
+/// 共有のaudio sessionをPlayAndRecordに組む（`automaticallyConfiguresApplicationAudioSession`は既定の真。
+/// `Recorder.start(mixWithOthers:)`が`configuresApplicationAudioSessionToMixWithOthers`で、`.mixWithOthers`をそろえる）。
+/// そのため、mic収録の間は次を守る。
+/// - categoryを設定しない（`.playback`へ戻すと入力が消え、収録が止まる）
+/// - `setActive(false)`を呼ばない（共有のsessionを閉じると、マイクの入力も閉じる）
+/// - 再生は続ける。PlayAndRecordも`.mixWithOthers`も再生を許す
+/// mic収録が終わったら、`play(micActive: false)`が`.playback`へ戻す
 @MainActor
 final class WatchListener {
     private var player: AVAudioPlayer?
@@ -15,18 +23,21 @@ final class WatchListener {
         self.onInterruptionEnded = onInterruptionEnded
     }
 
-    /// 既に再生中なら何もしない。中断の後は`isPlaying`が偽になっているので、作り直して再開する
-    func play() {
-        if isPlaying { return }
+    /// 再生していなければ始め、再生中ならaudio sessionを整え直す（mic収録の始まり・終わりで、sessionが
+    /// 切り替わったり閉じられたりしても、無音再生を続けるため）。中断の後は`isPlaying`が偽になっているので、作り直して再開する
+    func play(micActive: Bool) {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            if !micActive {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            }
             try session.setActive(true)
+            if isPlaying { return }
             let player = try AVAudioPlayer(data: Self.silentWAV())
             player.numberOfLoops = -1
             guard player.play() else {
                 Diag.log("watch listener: play() returned false")
-                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                if !micActive { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
                 return
             }
             self.player = player
@@ -34,11 +45,13 @@ final class WatchListener {
             RelayTrace.record(.listeningStarted)
         } catch {
             Diag.log("watch listener: start failed \(error)")
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            if !micActive {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
         }
     }
 
-    func stop() {
+    func stop(micActive: Bool) {
         guard let player else { return }
         player.stop()
         self.player = nil
@@ -46,8 +59,10 @@ final class WatchListener {
             NotificationCenter.default.removeObserver(observer)
             self.observer = nil
         }
-        // 他のappの音を戻させる。mic収録のaudio sessionは`Recorder`の`AVCaptureSession`が自動で設定する
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // 他のappの音を戻させる。mic収録中は共有のsessionを閉じない（マイクの入力も閉じるため）
+        if !micActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         RelayTrace.record(.listeningStopped)
     }
 

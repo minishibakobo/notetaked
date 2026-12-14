@@ -19,3 +19,14 @@ import Testing
     #expect(RetentionPolicy.expired(files: files, nowMS: now, days: 30) == ["just-over"])
     #expect(RetentionPolicy.expired(files: [], nowMS: now, days: 30).isEmpty)
 }
+
+@Test func theCleanupIsDueOncePerDay() {
+    let day: Int64 = 86_400_000
+    #expect(RetentionPolicy.isDue(lastRunMS: 0, nowMS: day))
+    #expect(!RetentionPolicy.isDue(lastRunMS: 1, nowMS: day))
+    #expect(!RetentionPolicy.isDue(lastRunMS: 5 * day, nowMS: 5 * day + day - 1))
+    // 一度も行っていない（0）なら、いつでも行う
+    #expect(RetentionPolicy.isDue(lastRunMS: 0, nowMS: 1_700_000_000_000))
+    // 時計が戻って前回より前になっても行わない（従来の「差が1日以上」の判定のまま）
+    #expect(!RetentionPolicy.isDue(lastRunMS: 5 * day, nowMS: 4 * day))
+}

@@ -1,37 +1,5 @@
 import Foundation
 
-/// オフライン話者分離が出した、1人の話者が話している区間（音声の先頭からのms）
-public struct SpeakerTurn: Equatable, Sendable {
-    public var speaker: String
-    public var startMS: Int64
-    public var endMS: Int64
-
-    public init(speaker: String, startMS: Int64, endMS: Int64) {
-        self.speaker = speaker
-        self.startMS = startMS
-        self.endMS = endMS
-    }
-}
-
-/// 一括文字起こしの結果1件。`runs`は時間範囲を持つテキスト片（音声の先頭からのms）
-public struct TranscribedPhrase: Equatable, Sendable {
-    public var runs: [TranscriptRun]
-    public var confidence: Double?
-
-    public init(runs: [TranscriptRun], confidence: Double?) {
-        self.runs = runs
-        self.confidence = confidence
-    }
-}
-
-public struct AssignedUtterance: Equatable, Sendable {
-    public var speaker: String?
-    public var text: String
-    public var startMS: Int64
-    public var endMS: Int64
-    public var confidence: Double?
-}
-
 /// 文字起こしのrunごとに話者を割り当て、同じ話者が続く範囲を1つの発話にまとめる純粋関数
 public enum SpeakerAssigner {
     /// - 重なりが最大の話者を選ぶ。重なりが無いrunは、時間的に最も近い区間の話者を使う。話者の区間が無ければnil

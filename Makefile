@@ -3,6 +3,9 @@
 # Apple Developmentの証明書も使わない。失効済みのものでは、SMAppServiceの登録がbackgroundtaskmanagementdに拒否される。
 MAC_SIGN_IDENTITY ?= Notetake Local Signing
 DERIVED := .build/DerivedData
+# シミュレーター向けはgeneric iOS向けとplatformが違うので、DerivedDataを分ける
+DERIVED_SIM := .build/DerivedDataSim
+IOS_SIM := platform=iOS Simulator,name=iPhone 17e
 APP_BUNDLE := $(DERIVED)/Build/Products/Debug/Notetake.app
 INSTALL_APP ?= /Applications/Notetake.app
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
@@ -50,7 +53,8 @@ register-login-item: install-app
 	echo "login item: $(APP_BUNDLE_ID) enabled and allowed"
 
 # The single verification gate: every target compiles warning-free, all tests pass,
-# the mac app builds, and the iOS app (with the embedded watch app) compiles without signing.
+# the mac app builds, the iOS app (with the embedded watch app) compiles without signing,
+# and NotetakeEngine's and NotetakeCore's tests pass on the iOS simulator.
 verify:
 	mkdir -p $(LOGS)
 	swift build 2>&1 | tee $(LOGS)/verify-build.log; test $${PIPESTATUS[0]} -eq 0
@@ -63,6 +67,18 @@ verify:
 	  -derivedDataPath $(DERIVED) CODE_SIGNING_ALLOWED=NO build 2>&1 | tee $(LOGS)/verify-ios.log; test $${PIPESTATUS[0]} -eq 0
 	! grep -E $(DIAG) $(LOGS)/verify-ios.log
 	! grep -E $(XCODEBUILD_ERROR) $(LOGS)/verify-ios.log
+	xcodebuild test -project Apps/Notetake.xcodeproj -scheme NotetakeEngineTests -destination '$(IOS_SIM)' \
+	  -derivedDataPath $(DERIVED_SIM) CODE_SIGNING_ALLOWED=NO 2>&1 | tee $(LOGS)/verify-ios-sim-test.log; test $${PIPESTATUS[0]} -eq 0
+	! grep -E $(DIAG) $(LOGS)/verify-ios-sim-test.log
+	! grep -E $(XCODEBUILD_ERROR) $(LOGS)/verify-ios-sim-test.log
+	xcodebuild test -project Apps/Notetake.xcodeproj -scheme NotetakeCoreTests -destination '$(IOS_SIM)' \
+	  -derivedDataPath $(DERIVED_SIM) CODE_SIGNING_ALLOWED=NO 2>&1 | tee $(LOGS)/verify-ios-sim-core-test.log; test $${PIPESTATUS[0]} -eq 0
+	! grep -E $(DIAG) $(LOGS)/verify-ios-sim-core-test.log
+	! grep -E $(XCODEBUILD_ERROR) $(LOGS)/verify-ios-sim-core-test.log
+	xcodebuild -project Apps/Notetake.xcodeproj -scheme NotetakeMobile -destination '$(IOS_SIM)' \
+	  -derivedDataPath $(DERIVED_SIM) CODE_SIGNING_ALLOWED=NO build 2>&1 | tee $(LOGS)/verify-ios-sim.log; test $${PIPESTATUS[0]} -eq 0
+	! grep -E $(DIAG) $(LOGS)/verify-ios-sim.log
+	! grep -E $(XCODEBUILD_ERROR) $(LOGS)/verify-ios-sim.log
 	@echo "verify: OK"
 
 clean:

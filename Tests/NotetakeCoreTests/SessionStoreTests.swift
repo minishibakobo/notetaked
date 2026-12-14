@@ -44,6 +44,26 @@ private func tokyoDate(year: Int, month: Int, day: Int, hour: Int, minute: Int, 
     #expect(SessionStore.prefix(for: date, timeZone: timeZone) == "2026-09-12_143005")
 }
 
+@Test func prefixCarriesAnOptionalDeviceMarkAfterTheTimestamp() {
+    let timeZone = TimeZone(identifier: "Asia/Tokyo")!
+    let date = tokyoDate(year: 2026, month: 12, day: 11, hour: 15, minute: 30, second: 45)
+    #expect(SessionStore.prefix(for: date, timeZone: timeZone) == "2026-12-11_153045")
+    #expect(SessionStore.prefix(for: date, timeZone: timeZone, mark: "iphone") == "2026-12-11_153045-iphone")
+    #expect(SessionStore.prefix(for: date, timeZone: timeZone, mark: "") == "2026-12-11_153045")
+}
+
+@Test func liveTextFollowsTheRecordingDevicePlatform() async throws {
+    let dir = makeTempDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = SessionStore(directory: dir, prefix: "p", livePlatform: .ios)
+
+    try await store.append(.segment(makeSegment(platform: .mac, text: "Macの発話")))
+    try await store.append(.segment(makeSegment(platform: .ios, text: "iPhoneの発話")))
+    await store.close()
+
+    #expect(try String(contentsOf: store.liveURL, encoding: .utf8) == "iPhoneの発話\n")
+}
+
 @Test func appendWritesTimedAndLive() async throws {
     let dir = makeTempDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }

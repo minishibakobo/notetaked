@@ -7,10 +7,19 @@ public struct CaptureTimeline: Equatable, Sendable {
         public var device: InputDevice
     }
 
+    /// `sample`から`endSample`の手前までの方位
+    public struct DirectionSpan: Equatable, Sendable {
+        public var sample: Int64
+        public var endSample: Int64
+        public var direction: Direction
+    }
+
     /// sample番号の昇順
     public private(set) var anchors: [CaptureAnchor] = []
     /// sample番号の昇順
     public private(set) var devices: [DeviceChange] = []
+    /// sample番号の昇順。空間収録でなければ空
+    public private(set) var directions: [DirectionSpan] = []
 
     public init(lines: [CaptureMetaLine] = []) {
         for line in lines {
@@ -26,6 +35,9 @@ public struct CaptureTimeline: Equatable, Sendable {
         case .device(let sample, let device):
             let index = devices.firstIndex { $0.sample > sample } ?? devices.count
             devices.insert(DeviceChange(sample: sample, device: device), at: index)
+        case .direction(let sample, let endSample, let direction):
+            let index = directions.firstIndex { $0.sample > sample } ?? directions.count
+            directions.insert(DirectionSpan(sample: sample, endSample: endSample, direction: direction), at: index)
         case .state:
             break
         }
@@ -45,6 +57,20 @@ public struct CaptureTimeline: Equatable, Sendable {
         (Self.last(in: devices, atOrBefore: sample, key: \.sample) ?? devices.first)?.device
     }
 
+    /// sample範囲に重なる方位の行のうち、重なるsample数が最も多い行の方位。同数なら先の行。
+    /// 時間の合わせ方は`ms(atSample:)`と同じsample番号で行う（anchorの揺れに影響されない）。
+    /// 重なる行が無ければnil。長さ0の範囲は、そのsampleを含む行を重なりとして数える
+    public func dominantDirection(inSamples range: Range<Int64>) -> Direction? {
+        let upper = max(range.upperBound, range.lowerBound + 1)
+        var best: (overlap: Int64, direction: Direction)?
+        for span in directions {
+            let overlap = min(upper, span.endSample) - max(range.lowerBound, span.sample)
+            guard overlap > 0, overlap > (best?.overlap ?? 0) else { continue }
+            best = (overlap, span.direction)
+        }
+        return best?.direction
+    }
+
     private static func last<Element>(
         in elements: [Element], atOrBefore sample: Int64, key: (Element) -> Int64
     ) -> Element? {
@@ -59,33 +85,5 @@ public struct CaptureTimeline: Equatable, Sendable {
             }
         }
         return low == 0 ? nil : elements[low - 1]
-    }
-}
-
-/// 書き手のanchorの判定。bufferの先頭sampleの壁時計が、直前のanchorから16kHzで進めた時刻と
-/// 250msを超えてずれたら新しいanchorを返す。音声が途切れた場合も、音声の時計が壁時計からずれた場合も
-/// この規則で扱う。250msはcallbackの揺らぎより大きく、別の機器の発話を統合する許容幅（1秒）より小さい
-public struct AnchorClock: Sendable {
-    public static let toleranceMS: Int64 = 250
-
-    private var last: CaptureAnchor?
-
-    public init() {}
-
-    public mutating func anchor(forBufferStartingAt sample: Int64, wallClockMS: Int64) -> CaptureAnchor? {
-        if let last {
-            let predicted = last.ms + CapturePCM.ms(forSamples: sample - last.sample)
-            if abs(wallClockMS - predicted) <= Self.toleranceMS {
-                return nil
-            }
-        }
-        let anchor = CaptureAnchor(sample: sample, ms: wallClockMS)
-        last = anchor
-        return anchor
-    }
-
-    /// 書き込み先を開いた時に呼ぶ。次のbufferで必ずanchorを返す
-    public mutating func reset() {
-        last = nil
     }
 }

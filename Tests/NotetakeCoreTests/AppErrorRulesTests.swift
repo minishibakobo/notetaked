@@ -212,9 +212,6 @@ private func status(recording: Bool = true, capture: [CaptureStatus]? = nil) -> 
     #expect(ServeErrorSummary.text(forKey: "desired") == "取り込みの指示を読み書きできません")
     #expect(ServeErrorSummary.text(forKey: "recording.start") == "収録を始められません")
     #expect(ServeErrorSummary.text(forKey: "archive.live") == "収録の記録を書けません")
-    #expect(ServeErrorSummary.text(forKey: "peer.other") == "端末の発話をほかの収録へ書けません")
-    #expect(ServeErrorSummary.text(forKey: "peer.orphan") == "行き先の無い端末の発話を書けません")
-    #expect(ServeErrorSummary.text(forKey: "peer.listener") == "端末からの接続を待ち受けられません")
     #expect(ServeErrorSummary.text(forKey: "live.mic") == "micのライブの文字起こしが止まっています")
     #expect(ServeErrorSummary.text(forKey: "live.system") == "systemのライブの文字起こしが止まっています")
     #expect(ServeErrorSummary.text(forKey: "final.2026-11-19_100000") == "2026-11-19_100000の確定処理に失敗しています")
@@ -223,7 +220,7 @@ private func status(recording: Bool = true, capture: [CaptureStatus]? = nil) -> 
 
 @Test func theSummaryTableCoversEveryKeyAServeOperationCanReport() {
     let operations: [ServeOperation] = [
-        .desiredState, .startRecording, .appendLive, .appendPeerOther, .appendOrphan, .startPeerListener,
+        .desiredState, .startRecording, .appendLive,
         .liveTranscription(.mic), .liveTranscription(.system), .finalize(prefix: "a"),
     ]
     for operation in operations {

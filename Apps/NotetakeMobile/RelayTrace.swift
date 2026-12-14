@@ -1,15 +1,14 @@
 import Foundation
 import NotetakeCore
 
-/// 実機gate（R1〜R8）の計測の記録。`Documents/relay-trace/<yyyy-MM-dd>.jsonl`へ`RelayTraceRecord`を1行ずつ足す
-/// （`devicectl device copy from`で取り出せるようDocuments配下）。書き込みは専用のserial queueで行い、
-/// 呼び出し側（callbackの中・MainActor）を待たせない
+/// 実機gate（R1〜R8）の計測の記録。`<Application Support>/Notetake/diagnostics/relay-trace/<yyyy-MM-dd>.jsonl`へ
+/// `RelayTraceRecord`を1行ずつ足す（「ファイル」appには見せない。置き場所は`DiagnosticsStore`）。
+/// 書き込みは専用のserial queueで行い、呼び出し側（callbackの中・MainActor）を待たせない
 enum RelayTrace {
     private static let queue = DispatchQueue(label: "io.github.bash0c7.notetake.relay-trace", qos: .utility)
 
     static func directory() -> URL {
-        let base: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("relay-trace", isDirectory: true)
+        DiagnosticsStore.relayTraceDirectory()
     }
 
     static func record(

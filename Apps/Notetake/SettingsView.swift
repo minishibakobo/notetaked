@@ -5,12 +5,15 @@ import NotetakeCore
 /// 自分の名前と自動で区切る間隔は、キー入力ごとではなく確定（Enter/フォーカス喪失/ウィンドウを閉じる）時に
 /// のみ`appModel`へ反映する。`--owner`はdaemonの起動引数に含まれるため、確定していない値で毎回daemonを
 /// 再起動しないようにするため。間隔は`RotationSchedule.normalizedIntervalHours`で正規化してから反映する。
+/// 用語集は1行1語で、保存ボタンかウィンドウを閉じる時に保存する。serveは収録ごとに読み直すので、再起動はしない。
 struct SettingsView: View {
     @Bindable var appModel: AppModel
     @State private var ownerNameDraft: String = ""
     @FocusState private var ownerNameFieldFocused: Bool
     @State private var rotationIntervalDraft: String = ""
     @FocusState private var rotationFieldFocused: Bool
+    @State private var glossaryDraft: String = ""
+    @State private var glossarySaved: String = ""
 
     var body: some View {
         Form {
@@ -38,10 +41,32 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("用語集（1行に1語）")
+                TextEditor(text: $glossaryDraft)
+                    .font(.body)
+                    .frame(minHeight: 96)
+                    .border(Color.secondary.opacity(0.4))
+                HStack {
+                    Text("文字起こしの合成で、表記をこの語に寄せます。次の収録から反映します。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("保存") { commitGlossary() }
+                        .disabled(glossaryDraft == glossarySaved)
+                }
+                if let error = appModel.glossary.error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            }
         }
         .onAppear {
             ownerNameDraft = appModel.ownerName
             rotationIntervalDraft = Self.formatHours(appModel.rotationIntervalHours)
+            glossarySaved = appModel.glossary.text()
+            glossaryDraft = glossarySaved
         }
         .onChange(of: ownerNameFieldFocused) { wasFocused, isFocused in
             if wasFocused, !isFocused {
@@ -56,9 +81,19 @@ struct SettingsView: View {
         .onDisappear {
             commitOwnerName()
             commitRotationInterval()
+            commitGlossary()
         }
         .padding()
         .frame(minWidth: 360)
+    }
+
+    private func commitGlossary() {
+        guard glossaryDraft != glossarySaved else { return }
+        appModel.glossary.save(lines: glossaryDraft)
+        // 保存に失敗した時は下書きを残し、保存済みの内容と食い違ったままにして保存ボタンを生かす
+        if appModel.glossary.error == nil {
+            glossarySaved = glossaryDraft
+        }
     }
 
     private func commitOwnerName() {

@@ -63,6 +63,18 @@ struct WatchInboxStore: Sendable {
         return names.filter { $0.hasSuffix(".json") }.count
     }
 
+    /// 受け取り箱に未処理の小片が残っているWatchのsession id（環境の事情で残した分を含む）。
+    /// `failed/`へ移したものは含まない
+    func pendingSessions() -> Set<String> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        var sessions: Set<String> = []
+        for name in names where name.hasSuffix(".json") {
+            let id = String(name.dropLast(5))
+            if let session = entry(id: id)?.metadata?.session { sessions.insert(session) }
+        }
+        return sessions
+    }
+
     /// 起動時・合図で起きた時・前面になった時に呼ぶ。処理できるものを列へ積み、
     /// 試行を使い切ったものと片方しか無いfileは`failed/`へ移す（消さない。保持期間は`pruneFailed`）。
     /// 列に載っている・処理中のidの再投入は`WatchIntakeQueue`が捨てる。積んだ件数を返す

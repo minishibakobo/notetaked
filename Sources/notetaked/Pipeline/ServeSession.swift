@@ -1,106 +1,89 @@
 #if canImport(Speech)
 import Foundation
 import NotetakeCore
+import NotetakeEngine
 
-/// serveの収録の状態（出力ファイル、Reconciler、ライブの文字起こし、capture-daemonの状態）を持ち、
-/// stdinのコマンド、文字起こしの結果、peerからの受信が競合しないよう1つのactorへ直列化する
+/// serveの制御（コマンド、収録の開始・停止・区切り・終了の順序、確定の順番待ちへの受け渡し）と、
+/// 各操作の結果をどのエラーのkeyで伝え（`fail`）・回復として解消するか（`recovered`）の送りを持ち、
+/// stdinのコマンドと収録の出来事が競合しないよう1つのactorへ直列化する。keyの対応と解消の判断そのものは`ServeErrorReporter`。
+/// capture-daemonとの状態ファイルは`CaptureStateLink`、確定済みの収録へのコマンドは`FinalizedRecordingCommands`、
+/// 収録ごとのライブ処理（文字起こし、発話の保存、合成）は、収録ごとに作る`LiveRecordingSession`が持つ
 @available(macOS 26, iOS 26, *)
 actor ServeSession {
-    enum SourceOption: String {
-        case mic, system, both
-
-        var sources: [(source: Source, owner: (_ configuredOwner: String) -> String)] {
-            switch self {
-            case .mic:
-                return [(.mic, { $0 })]
-            case .system:
-                return [(.system, { _ in OwnerLabel.remote })]
-            case .both:
-                return [(.mic, { $0 }), (.system, { _ in OwnerLabel.remote })]
-            }
-        }
-    }
-
-    private struct LiveStream {
-        let source: Source
-        let transcription: LiveTranscription
+    /// 収録中の、ライブ処理と、その出来事をserveの出力へ渡す受け取り
+    private struct LiveRun {
+        let session: any ServeLiveRecording
         let consumer: Task<Void, Never>
     }
 
-    /// 状態を整える前の、始めたばかりのライブの文字起こし
-    private struct StartedTranscription {
-        let source: Source
-        let owner: String
-        let transcription: LiveTranscription
-        let outputs: AsyncStream<LiveTranscription.Output>
-    }
-
-    /// peer接続1本ぶんの状態（hello情報・clock offset・ping往復管理）
-    private struct PeerState {
-        var hello: HelloMessage?
-        var offsetSamples: [ClockOffsetSample] = []
-        var pingID: Int = 0
-        var pingSent: [Int: Int64] = [:]
-        /// 接続直後の即時5回 + 以後60秒ごとのping送信を担うTask。切断時にcancelする
-        var pingTask: Task<Void, Never>?
+    /// 状態を収録中へ移した収録の、ライブ処理を始めるための材料。前の収録を閉じ終えた後に使う
+    private struct PendingLive {
+        let lanes: any ServeLiveLanes
+        let glossary: Glossary
+        let restored: (reconciler: Reconciler, lastSeq: Int)?
+        /// serveの再起動で引き継いだ収録
+        let resuming: Bool
     }
 
     private let outputDirectory: URL
-    private let owner: String
-    private let sourceOption: SourceOption
-    private let locale: Locale
-    private let control: StdioControl
+    /// 取り込むsourceの指定。laneの作成（`liveFactory`）・状態ファイル（`link`）・エラーの解消は、すべてこの1つから導く
+    private let sourceOption: ServeSourceOption
+    private let control: any ServeEventSink
     private let device: DeviceIdentity
-    /// micを固定したい入力機器のUID。nilなら既定の入力を使う
-    private let inputDeviceUID: String?
+    /// 合成へ渡す用語集。収録の始めに引く（過去の話者の名前を、次の収録から反映するため）
+    private let glossary: @Sendable () -> Glossary
+    private let liveFactory: any ServeLiveFactory
+    /// prefixを作る時刻。テストが、同じ秒の開始と区切りを作るために差し替える
+    private let now: @Sendable () -> Date
+    /// 実状態を読む繰り返しの間隔。nilなら繰り返しを始めない（テストが`pollCaptureActualOnce()`で1回ずつ回す）
+    private let captureWatchInterval: Duration?
 
     private let archive: SessionArchive
     private let finalizer: FinalizeQueue
-    /// 収録中の収録のprefix。収録していなければnil
+    private let finalized: FinalizedRecordingCommands
+    /// 収録中の収録のprefix。収録していなければnil。停止・区切りの指示を受けた時点で、閉じ終える前に外す
     private var currentPrefix: String?
-    private var reconciler = Reconciler()
-    private var seq = 0
-    private var live: [LiveStream] = []
     private var recording = false
+    /// 始める前の収録の材料と、始めた収録のライブ処理（prefixごと）
+    private var pending: [String: PendingLive] = [:]
+    private var runs: [String: LiveRun] = [:]
+    /// 停止・区切りを受けて、まだ閉じ終えていない収録。閉じ終えるまで確定し直せない
+    private var finishing: Set<String> = []
+    /// 収録を閉じる・始める仕事は、同じ`archive`を使うので直列にする
+    private let lifecycle = SerialWork()
+    /// 閉じた収録の受け取り（収録のprefixごと）。合成の残りを待って届いた結果を渡し終えると外す
+    private var closing: [String: Task<Void, Never>] = [:]
     /// 直前に使ったprefix。同じ秒の中で開始と区切りが重なってもprefixが衝突しないよう、開始時刻をずらすのに使う
     private var lastPrefix: String?
-    /// serveの寿命で1つ。収録ごとの記憶は`beginRecording`で消す
-    private var captureWatcher = CaptureActualWatcher(startedAtMS: ServeSession.ms(Date()))
-    /// 望む状態を停止へ書けなかった。書けるまで1秒ごとに書き直す
-    private var desiredStopPending = false
-    /// 直前に読めなかった実状態の失敗。同じ失敗はlogへ1度だけ出す
-    private var lastActualReadError: String?
-    private var captureStatuses: [CaptureStatus] = []
-    /// capture-daemonが実状態で伝えるmicの入力機器
-    private var micInput: InputDevice?
+    private var link: CaptureStateLink
     private var captureWatchTask: Task<Void, Never>?
 
-    // MARK: - peer (iPhone/Watch)
-
-    private var peerListener: PeerListener?
-    private var peerStates: [PeerConnectionID: PeerState] = [:]
-    /// device単位の受信済み最大seq（`ReceivedCursor`のin-memory mirror）
-    private var receivedCursors: [String: Int] = [:]
-    private let receivedCursorStore = ReceivedCursor.default()
-    /// 進行中の収録で既にDeviceRecordを書いたdevice id集合。新しいprefixで開始するたびリセットする
-    private var recordedPeerDevices: Set<String> = []
     /// keyを付けて伝えたエラーと、回復の時に送る`resolved`の判断。keyの対応はCoreの`ServeOperation`が持つ
     private var errors = ServeErrorReporter()
 
     init(
-        outputDirectory: URL, owner: String, sourceOption: SourceOption, locale: Locale,
-        control: StdioControl, device: DeviceIdentity, archive: SessionArchive, finalizer: FinalizeQueue,
-        inputDeviceUID: String? = nil
+        outputDirectory: URL, owner: String, sourceOption: ServeSourceOption,
+        control: any ServeEventSink, device: DeviceIdentity, archive: SessionArchive, finalizer: FinalizeQueue,
+        inputDeviceUID: String? = nil, glossary: @escaping @Sendable () -> Glossary = { Glossary() },
+        files: any CaptureStateFiles, liveFactory: any ServeLiveFactory, now: @escaping @Sendable () -> Date = { Date() },
+        captureWatchInterval: Duration? = .seconds(1)
     ) {
         self.outputDirectory = outputDirectory
-        self.owner = owner
         self.sourceOption = sourceOption
-        self.locale = locale
         self.control = control
         self.device = device
         self.archive = archive
         self.finalizer = finalizer
-        self.inputDeviceUID = inputDeviceUID
+        self.glossary = glossary
+        self.liveFactory = liveFactory
+        self.now = now
+        self.captureWatchInterval = captureWatchInterval
+        finalized = FinalizedRecordingCommands(
+            archive: archive, finalizer: finalizer, control: control, outputDirectory: outputDirectory,
+            deviceID: device.id)
+        link = CaptureStateLink(
+            files: files, sources: sourceOption.sources.map(\.source), inputDeviceUID: inputDeviceUID,
+            outputDirectory: outputDirectory, device: device, owner: owner, now: now)
     }
 
     /// serveが再起動する前から収録が続いていれば、同じ収録を引き継ぐ。収録中かどうかは望む状態のファイルで判断する。
@@ -108,46 +91,35 @@ actor ServeSession {
     func resumeIfRecording() async {
         let desired: CaptureDesiredState?
         do {
-            desired = try JSONFile.read(CaptureDesiredState.self, from: CaptureStatePaths.captureDesiredURL)
+            desired = try link.readDesired()
         } catch {
             await fail(.desiredState, "failed to read capture desired state: \(error)")
             return
         }
         await recovered(.desiredState)
         guard let recording = desired?.recording else { return }
-        let records: [Record]
+        let records: [Record]?
         do {
-            // 電源断などで壊れたbyteがあっても、読める行で引き継ぐ
-            records = try await archive.readRecords(prefix: recording.prefix, in: outputDirectory)
-            try restoreSessionInfoIfMissing(sessionDirectory: URL(fileURLWithPath: recording.directory))
+            // 電源断などで壊れたbyteがあっても、読める行で引き継ぐ。`timed.jsonl`がまだ無ければ（`ServeResume`）nil
+            let archive = self.archive
+            let prefix = recording.prefix
+            let directory = outputDirectory
+            records = try await ServeResume.records { try await archive.readRecords(prefix: prefix, in: directory) }
+            try link.restoreSessionInfoIfMissing(sessionDirectory: URL(fileURLWithPath: recording.directory))
         } catch {
             await fail(.startRecording, "failed to resume \(recording.prefix): \(error)")
             await writeDesiredStopped()
             return
         }
-        let restored = Reconciler.restore(from: records, device: device.id)
-        await archive.begin(prefix: recording.prefix, in: outputDirectory)
+        // 収録の記録が無い収録は、まだ何も文字起こしをしていないので、生音声を先頭から読んで新しく始める
+        let restored = records.map { Reconciler.restore(from: $0, device: device.id) }
+        // 失敗は`prepareRecording`が伝え、望む状態を停止へ戻す。"resumed"のlogは、ライブ処理が始まってから出る
         guard
-            await beginLive(
-                prefix: recording.prefix, sessionDirectory: URL(fileURLWithPath: recording.directory), startAtEnd: true,
-                keepingCapture: false, reconciler: restored.reconciler, seq: restored.lastSeq)
-        else {
-            await writeDesiredStopped()
-            return
-        }
-        await control.send(.status(statusEvent()))
-        await control.send(.log("resumed \(recording.prefix)"))
-    }
-
-    /// 再起動の前に生音声のディレクトリが消えていても、段階2が出力先を辿れるよう`session.json`を書き直す
-    private func restoreSessionInfoIfMissing(sessionDirectory: URL) throws {
-        let url = CaptureSessionPaths.sessionInfoURL(sessionDirectory: sessionDirectory)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
-        try FileManager.default.createDirectory(at: sessionDirectory, withIntermediateDirectories: true)
-        try JSONFile.write(
-            CaptureSessionInfo(
-                outputDirectory: outputDirectory.path, device: device.id, deviceName: device.name, owner: owner),
-            to: url)
+            let prefix = await prepareRecording(
+                prefix: recording.prefix, sessionDirectory: URL(fileURLWithPath: recording.directory),
+                startAtEnd: restored != nil, keepingCapture: false, restored: restored, resuming: true)
+        else { return }
+        await scheduleBegin(prefix: prefix)
     }
 
     func handle(_ command: Command) async {
@@ -157,19 +129,14 @@ actor ServeSession {
         case .stop:
             await stop()
         case .renameSpeaker(let prefix, let id, let name):
-            await editSpeakers(prefix: prefix) { archive, directory, device in
-                try await archive.renameSpeaker(prefix: prefix, in: directory, device: device, id: id, name: name)
-            }
+            await finalized.renameSpeaker(prefix: prefix, id: id, name: name)
         case .mergeSpeakers(let prefix, let from, let into):
-            await editSpeakers(prefix: prefix) { archive, directory, device in
-                try await archive.mergeSpeakers(prefix: prefix, in: directory, device: device, from: from, into: into)
-            }
+            await finalized.mergeSpeakers(prefix: prefix, from: from, into: into)
         case .refinalize(let prefix, let speakers):
-            await refinalize(prefix: prefix, speakers: speakers)
+            await finalized.refinalize(
+                prefix: prefix, speakers: speakers, currentPrefix: currentPrefix, finishing: finishing)
         case .rotate:
             await rotate()
-        case .pairCode(let code):
-            await setPairingCode(code)
         case .quit:
             await quit()
         }
@@ -185,6 +152,14 @@ actor ServeSession {
         }
     }
 
+    private func report(_ operation: ServeOperation, failure: String?) async {
+        if let failure {
+            await fail(operation, failure)
+        } else {
+            await recovered(operation)
+        }
+    }
+
     // MARK: - start
 
     private func start() async {
@@ -192,363 +167,254 @@ actor ServeSession {
             await control.send(.error(ServeMessage.alreadyRecording))
             return
         }
-        if await startNewRecording(keepingCapture: false) {
-            await control.send(.status(statusEvent()))
+        // 成功した時の`.status`は`prepareRecording`が送る
+        if let prefix = await startNewRecording(keepingCapture: false) {
+            await scheduleBegin(prefix: prefix)
         }
     }
 
-    /// 新しい収録を始める。出力ファイルへ収録とMacの記録を書き、生音声ディレクトリへ`session.json`を書いてから、
-    /// 望む状態でcapture-daemonへ書き込み先を伝え、ライブの文字起こしを始める
-    /// `keepingCapture`は区切りの時だけtrue。取り込みの状態と入力機器を引き継ぎ、表示が途切れないようにする
-    private func startNewRecording(keepingCapture: Bool) async -> Bool {
-        var date = Date()
-        while SessionStore.prefix(for: date, timeZone: .current) == lastPrefix {
-            date.addTimeInterval(1)
-        }
-        let prefix = SessionStore.prefix(for: date, timeZone: .current)
+    /// 新しい収録の準備をする。生音声ディレクトリへ`session.json`を書き、望む状態でcapture-daemonへ書き込み先を伝え、
+    /// 状態を収録中へ移して`.status`を送る。ライブ処理（出力ファイルへの収録の記録、文字起こしの開始）は、
+    /// 前の収録を閉じ終えてから`scheduleBegin`が裏で始める（同じ`archive`を使うため）。
+    /// `keepingCapture`は区切りの時だけtrue。取り込みの状態と入力機器を引き継ぎ、表示が途切れないようにする。
+    /// 失敗したら、伝えて望む状態を停止へ戻し、nilを返す
+    private func startNewRecording(keepingCapture: Bool) async -> String? {
+        let prefix = RecordingPrefixAllocator.next(now: now(), after: lastPrefix, timeZone: .current)
         let sessionDirectory = CaptureSessionPaths.sessionDirectory(prefix: prefix)
-        await archive.begin(prefix: prefix, in: outputDirectory)
         do {
-            try await archive.appendLive(
-                .session(SessionRecord(id: prefix, started: Self.ms(date), owner: owner)))
-            try await archive.appendLive(
-                .device(
-                    DeviceRecord(
-                        device: device.id, deviceName: device.name, owner: owner, platform: .mac, offsetMS: 0)))
-            await recovered(.appendLive)
-            try JSONFile.write(
-                CaptureSessionInfo(
-                    outputDirectory: outputDirectory.path, device: device.id, deviceName: device.name,
-                    owner: owner),
-                to: CaptureSessionPaths.sessionInfoURL(sessionDirectory: sessionDirectory))
-            // 停止の書き直しが、ここで書く収録中を上書きしないよう、書く直前に取り下げる
-            desiredStopPending = false
-            try JSONFile.write(
-                desiredState(.init(prefix: prefix, directory: sessionDirectory.path)),
-                to: CaptureStatePaths.captureDesiredURL)
+            try link.writeRecording(prefix: prefix, sessionDirectory: sessionDirectory)
             await recovered(.desiredState)
         } catch {
-            await archive.abandonCurrent()
             await fail(.startRecording, "failed to start session: \(error)")
             await writeDesiredStopped()
-            return false
+            return nil
         }
-        guard
-            await beginLive(
-                prefix: prefix, sessionDirectory: sessionDirectory, startAtEnd: false, keepingCapture: keepingCapture,
-                reconciler: Reconciler(), seq: 0)
-        else {
-            await writeDesiredStopped()
-            return false
-        }
-        return true
+        return await prepareRecording(
+            prefix: prefix, sessionDirectory: sessionDirectory, startAtEnd: false, keepingCapture: keepingCapture,
+            restored: nil)
     }
 
-    /// sourceごとにライブの文字起こしを始め、収録中の状態へ移る。失敗したら始めた分を止めて`false`を返す。
-    /// 先に全sourceの文字起こしを始め、状態を整えてから結果の受け取りを始める。
-    /// 受け取りが先に動くと、確定した発話を保存先が無いまま落とす
-    private func beginLive(
-        prefix: String, sessionDirectory: URL, startAtEnd: Bool, keepingCapture: Bool, reconciler: Reconciler,
-        seq: Int
-    ) async -> Bool {
-        var started: [StartedTranscription] = []
-        for (source, ownerFor) in sourceOption.sources {
-            do {
-                let transcription = try await LiveTranscription(
-                    source: source, sessionDirectory: sessionDirectory, locale: locale, startAtEnd: startAtEnd)
-                let outputs = try await transcription.start()
-                started.append(
-                    StartedTranscription(
-                        source: source, owner: ownerFor(owner), transcription: transcription, outputs: outputs))
-            } catch {
-                for item in started {
-                    await item.transcription.stop()
-                }
-                await archive.abandonCurrent()
-                await fail(.startRecording, "failed to start live transcription: \(error)")
-                return false
-            }
+    /// sourceごとのlaneを作り、状態を収録中へ移して`.status`を送る。
+    /// laneを作るのに失敗したら、伝えて望む状態を停止へ戻し、nilを返す。
+    /// `.status`は、ライブ処理の出来事の受け取りより先に送る。後だと、最初の発話の`.utterance`が先に届き、
+    /// 画面が新しい収録の始まりを知らないまま、その発話を表示から落とす（受け取りは`scheduleBegin`の後に始まる）
+    private func prepareRecording(
+        prefix: String, sessionDirectory: URL, startAtEnd: Bool, keepingCapture: Bool,
+        restored: (reconciler: Reconciler, lastSeq: Int)?, resuming: Bool = false
+    ) async -> String? {
+        let terms = glossary()
+        let lanes: any ServeLiveLanes
+        do {
+            lanes = try await liveFactory.makeLanes(
+                sourceOption: sourceOption, sessionDirectory: sessionDirectory, startAtEnd: startAtEnd, glossary: terms)
+        } catch {
+            await fail(.startRecording, "failed to start live transcription: \(error)")
+            await writeDesiredStopped()
+            return nil
         }
+        pending[prefix] = PendingLive(lanes: lanes, glossary: terms, restored: restored, resuming: resuming)
         currentPrefix = prefix
-        self.reconciler = reconciler
-        self.seq = seq
         recording = true
         lastPrefix = prefix
-        recordedPeerDevices = []
-        if !keepingCapture {
-            captureStatuses = []
-            micInput = nil
-        }
-        captureWatcher.beginRecording(keepingSnapshot: keepingCapture)
-        live = started.map { item in
-            let source = item.source
-            let streamOwner = item.owner
-            let outputs = item.outputs
-            let consumer = Task { [weak self] in
-                for await output in outputs {
-                    await self?.handle(output, source: source, owner: streamOwner)
-                }
-            }
-            return LiveStream(source: source, transcription: item.transcription, consumer: consumer)
-        }
+        link.startWatching(keepingCapture: keepingCapture)
+        await control.send(.status(statusEvent()))
         ensureCaptureWatch()
-        await recovered(.startRecording)
-        for item in started {
-            await recovered(.liveTranscription(item.source))
-        }
-        return true
+        return prefix
     }
 
-    // MARK: - live transcription
-
-    private func handle(_ output: LiveTranscription.Output, source: Source, owner: String) async {
-        switch output {
-        case .volatile(let text):
-            await control.send(.volatile(source: source, text: text))
-        case .final(let piece):
-            await recovered(.liveTranscription(source))
-            await handleFinal(piece, source: source, owner: owner)
-        case .log(let message):
-            await control.send(.log(message))
-        case .error(let message):
-            await fail(.liveTranscription(source), message)
-        }
+    /// ライブ処理を始める仕事を、前の収録を閉じ終えた後に行うよう登録する。
+    /// 閉じ終える前に始めると、同じ`archive`の`current`を取り違える。lane（生音声を先頭から読む）は
+    /// 始めるのが遅れても、音声を取りこぼさない
+    private func scheduleBegin(prefix: String) async {
+        await lifecycle.enqueue { [weak self] in await self?.beginLive(prefix: prefix) }
     }
 
-    private func handleFinal(_ piece: LiveTranscription.Piece, source: Source, owner: String) async {
-        guard !piece.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        guard let currentPrefix else {
-            await control.send(.log("収録していないため発話を保存できません: \(piece.text)"))
-            return
-        }
-        seq += 1
-        let segment = Segment(
-            id: UUID(),
-            session: currentPrefix,
-            seq: seq,
-            device: device.id,
-            deviceName: device.name,
-            owner: owner,
-            platform: .mac,
-            source: source,
-            input: piece.input,
-            start: piece.startMS,
-            end: piece.endMS,
-            text: piece.text,
-            confidence: piece.confidence,
-            levelDBFS: piece.levelDBFS,
-            clockOffsetMS: 0,
-            receivedAt: Self.ms(Date()))
+    private func beginLive(prefix: String) async {
+        guard let material = pending.removeValue(forKey: prefix) else { return }
         do {
-            try await archive.appendLive(.segment(segment))
+            let session = try material.lanes.makeSession(prefix: prefix, glossary: material.glossary)
+            if let restored = material.restored {
+                try await session.restore(reconciler: restored.reconciler, seq: restored.lastSeq)
+            }
+            try await session.begin()
+            runs[prefix] = startConsuming(session, prefix: prefix)
         } catch {
-            await fail(.appendLive, "failed to append segment: \(error)")
+            await fail(.startRecording, "failed to start live transcription: \(error)")
+            // まだこの収録が収録中なら、始められなかったので戻す。止める指示が先に来ていれば、望む状態は書き直し済み
+            if currentPrefix == prefix {
+                currentPrefix = nil
+                recording = false
+                link.clearSnapshot()
+                await writeDesiredStopped()
+                await control.send(.status(statusEvent()))
+            }
             return
         }
-        await recovered(.appendLive)
-        for utterance in reconciler.apply(.segment(segment)) {
-            await control.send(.utterance(utterance))
+        if material.restored == nil {
+            await recovered(.appendLive)
         }
+        if material.resuming {
+            await control.send(.log("resumed \(prefix)"))
+        }
+        await recovered(.startRecording)
+        for (source, _) in sourceOption.sources {
+            await recovered(.liveTranscription(source))
+        }
+    }
+
+    // MARK: - ライブ処理の出来事
+
+    private func startConsuming(_ session: any ServeLiveRecording, prefix: String) -> LiveRun {
+        let events = session.events
+        let consumer = Task { [weak self] in
+            for await event in events {
+                await self?.handle(event, prefix: prefix)
+            }
+            await self?.finishedConsuming(prefix: prefix)
+        }
+        return LiveRun(session: session, consumer: consumer)
+    }
+
+    private func handle(_ event: LiveRecordingEvent, prefix: String) async {
+        switch ServeLiveBridge.action(for: event, prefix: prefix, currentPrefix: currentPrefix) {
+        case .send(let event):
+            await control.send(event)
+        case .fail(let operation, let message):
+            await fail(operation, message)
+        case .recovered(let operation):
+            await recovered(operation)
+        case nil:
+            break
+        }
+    }
+
+    private func finishedConsuming(prefix: String) {
+        closing[prefix] = nil
     }
 
     // MARK: - capture-daemon
 
-    private func desiredState(_ recording: CaptureDesiredState.Recording?) -> CaptureDesiredState {
-        CaptureDesiredState(
-            recording: recording, sources: sourceOption.sources.map(\.source), pinnedInputUID: inputDeviceUID)
-    }
-
-    /// capture-daemonへ取り込みを止めるよう伝える
+    /// capture-daemonへ取り込みを止めるよう伝える。
     /// 書けなければ、書けるまで実状態を読む繰り返しで書き直す
     private func writeDesiredStopped() async {
-        do {
-            try JSONFile.write(desiredState(nil), to: CaptureStatePaths.captureDesiredURL)
-            desiredStopPending = false
-            await recovered(.desiredState)
-        } catch {
-            desiredStopPending = true
+        let failure = link.writeStopped()
+        if failure != nil {
             ensureCaptureWatch()
-            await fail(.desiredState, "failed to write capture desired state: \(error)")
         }
-    }
-
-    private func retryDesiredStopped() async {
-        do {
-            try JSONFile.write(desiredState(nil), to: CaptureStatePaths.captureDesiredURL)
-            desiredStopPending = false
-            await recovered(.desiredState)
-            await control.send(.log("capture desired stateを停止へ書き直しました"))
-        } catch {
-            // 失敗は書いた時に伝えてある。書けるまで1秒ごとに続ける
-        }
+        await report(.desiredState, failure: failure)
     }
 
     /// 実状態を1秒ごとに読む処理を、まだ動いていなければ始める。
     /// actorの`init`ではselfを捕まえるTaskを作れないため、最初の収録で始める
     private func ensureCaptureWatch() {
-        guard captureWatchTask == nil else { return }
+        guard captureWatchTask == nil, let interval = captureWatchInterval else { return }
         captureWatchTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 await self.pollCaptureActual()
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: interval)
             }
         }
     }
 
+    /// 実状態を読む繰り返しの1回分。テストが1回ずつ回す
+    func pollCaptureActualOnce() async {
+        await pollCaptureActual()
+    }
+
     private func pollCaptureActual() async {
-        guard recording, let prefix = currentPrefix else {
-            if desiredStopPending {
-                await retryDesiredStopped()
-            }
-            return
+        let polled = link.poll(recordingPrefix: activePrefix)
+        if polled.stopRewritten {
+            await recovered(.desiredState)
         }
-        let actual: CaptureActualState?
-        do {
-            actual = try JSONFile.read(CaptureActualState.self, from: CaptureStatePaths.captureActualURL)
-            lastActualReadError = nil
-        } catch {
-            // 解釈できない実状態は、capture-daemonが応答していない時と同じに扱う。原因は1度だけlogへ出す
-            actual = nil
-            let message = "実状態を読めません: \(error)"
-            if message != lastActualReadError {
-                lastActualReadError = message
-                await control.send(.log(message))
-            }
+        if let log = polled.log {
+            await control.send(.log(log))
         }
-        let changes = captureWatcher.observe(
-            actual, prefix: prefix, sources: sourceOption.sources.map(\.source), nowMS: Self.ms(Date()))
-        if let snapshot = changes.snapshot {
-            captureStatuses = snapshot.statuses
-            micInput = snapshot.micInput
+        if polled.statusChanged {
             await control.send(.status(statusEvent()))
         }
-        if changes.inputReset {
+        if polled.inputReset {
             await control.send(.inputReset)
         }
-        for notice in changes.notices {
+        for notice in polled.notices {
             await control.send(.error(notice))
         }
     }
 
+    private var activePrefix: String? {
+        recording ? currentPrefix : nil
+    }
+
     private func statusEvent() -> StatusEvent {
-        guard recording, let currentPrefix else {
-            return StatusEvent(recording: false, sources: [], outputDirectory: outputDirectory.path)
-        }
-        return StatusEvent(
-            recording: true, prefix: currentPrefix, sources: sourceOption.sources.map(\.source),
-            inputName: micInput?.name, inputSpatial: micInput?.spatial, outputDirectory: outputDirectory.path,
-            capture: captureStatuses.isEmpty ? nil : captureStatuses)
-    }
-
-    // MARK: - 確定済みの収録の話者
-
-    private func editSpeakers(
-        prefix: String,
-        change: (SessionArchive, URL, String) async throws -> FinalizedEvent
-    ) async {
-        do {
-            let event = try await change(archive, outputDirectory, device.id)
-            await control.send(.finalized(event))
-            await finalizer.reportRecovery(event.prefix)
-        } catch let error as SessionArchiveError {
-            await control.send(.error(Self.message(for: error)))
-        } catch {
-            await control.send(.error("\(prefix): 話者を変えられません: \(error)"))
-        }
-    }
-
-    private static func message(for error: SessionArchiveError) -> String {
-        switch error {
-        case .recording:
-            return "収録中の話者は変えられません"
-        case .notFinalized:
-            return "確定済みの収録ではありません"
-        case .missingTimed(let prefix):
-            return "\(prefix)の記録が見つかりません"
-        case .unknownSpeaker(let id):
-            return "話者\(id)が見つかりません"
-        }
-    }
-
-    private func refinalize(prefix: String, speakers: Int?) async {
-        guard prefix != currentPrefix else {
-            await control.send(.error("収録中の収録は確定し直せません"))
-            return
-        }
-        await finalizer.refinalize(prefix: prefix, speakers: speakers)
+        link.statusEvent(recordingPrefix: activePrefix)
     }
 
     /// 起動時に、確定していない収録を確定の順番待ちへ入れる
     func recoverFinalizations() async {
-        let scanned = FinalizeRecovery.scan()
-        for error in scanned.errors {
-            await control.send(.log("確定していない収録を調べられません: \(error)"))
-        }
-        await finalizer.recover(
-            actions: FinalizeRecovery.actions(facts: scanned.facts, recordingPrefix: currentPrefix),
-            gaveUp: FinalizeRecovery.gaveUp(facts: scanned.facts, recordingPrefix: currentPrefix))
+        await finalized.recoverFinalizations(recordingPrefix: currentPrefix)
     }
 
     // MARK: - stop
 
     private func stop() async {
-        guard recording else {
+        guard recording, let prefix = currentPrefix else {
             await control.send(.error(ServeMessage.notRecording))
             return
         }
-        let ended = await finishRecording()
-        captureStatuses = []
-        micInput = nil
-        await writeDesiredStopped()
-        await control.send(.status(statusEvent()))
-        if let ended {
-            await finalizer.enqueue(.init(prefix: ended, speakers: nil))
-        }
-    }
-
-    /// ライブの文字起こしを打ち切り、`session_end`を足して、ここまでの発話で`final.md`を書いて収録を閉じる。
-    /// capture-daemonへの指示は呼び出し側が行う
-    @discardableResult
-    private func finishRecording() async -> String? {
-        guard let prefix = currentPrefix else { return nil }
-        for stream in live {
-            await stream.transcription.stop()
-            await stream.consumer.value
-        }
-        live = []
-        do {
-            try await archive.endCurrent(endedMS: Self.ms(Date()))
-        } catch {
-            await finalizer.reportFailure(prefix, "failed to write final: \(error)")
-        }
+        // 取り込みを止める指示と`.status`は、文字起こしの出し切りを待たずに先に出す。
+        // 待つと、停止を押した後もcapture-daemonが取り込み続け、収録中の表示が残る
         currentPrefix = nil
         recording = false
+        link.clearSnapshot()
+        await writeDesiredStopped()
+        await control.send(.status(statusEvent()))
+        await scheduleClose(prefix: prefix)
+    }
+
+    /// ライブ処理を閉じる仕事を登録する。文字起こしの残りを出し切り、`session_end`を足し、ここまでの発話で`final.md`を書く。
+    /// 合成の残りは待たない。残りはライブ処理が裏で上限まで待ち、届いた分を閉じた収録へ足す
+    /// （受け取りは、それを渡し終えるまで`closing`に残る）。閉じ終えたら確定の順番待ちへ入れる
+    private func scheduleClose(prefix: String) async {
+        finishing.insert(prefix)
+        await lifecycle.enqueue { [weak self] in await self?.closeLive(prefix: prefix) }
+    }
+
+    private func closeLive(prefix: String) async {
+        defer { finishing.remove(prefix) }
+        // 始められなかった収録は、閉じるものが無い
+        guard let run = runs.removeValue(forKey: prefix) else { return }
+        closing[prefix] = run.consumer
+        // 収録を閉じる時の失敗は、確定の順番待ちへ入れる前に伝える（確定が先に終わっても、後から失敗で上書きされない）
+        if let failure = await run.session.stop() {
+            await finalizer.reportFailure(prefix, failure.message)
+        }
         // 終えた収録のprocessの失敗は、収録とともに意味を失う。残すと、直す手段の無い表示が続く
         for operation in ServeOperation.clearedWhenRecordingStops(sources: sourceOption.sources.map(\.source)) {
             await recovered(operation)
         }
-        return prefix
+        await finalizer.enqueue(.init(prefix: prefix, speakers: nil))
     }
 
     // MARK: - rotate
 
     /// 取り込みを止めずに新しい収録へ切り替える。望む状態の書き換えで、capture-daemonは書き込み先だけを切り替える。
-    /// 中間の`recording:false`のstatusは出さない
+    /// 中間の`recording:false`のstatusは出さない。旧収録を閉じる仕事は、新しい収録の取り込みと`.status`の後に裏で行う
     private func rotate() async {
         guard recording, let oldPrefix = currentPrefix else {
             await control.send(.error(ServeMessage.notRecording))
             return
         }
-        await finishRecording()
-        if await startNewRecording(keepingCapture: true), let currentPrefix {
-            await control.send(.status(statusEvent()))
-            await control.send(.log("rotated \(oldPrefix) -> \(currentPrefix)"))
+        currentPrefix = nil
+        recording = false
+        let newPrefix = await startNewRecording(keepingCapture: true)
+        // 旧収録を閉じるのが先（新しい収録のライブ処理は、その後に始まる）。失敗しても、旧収録は必ず閉じて確定へ回す
+        await scheduleClose(prefix: oldPrefix)
+        if let newPrefix {
+            await scheduleBegin(prefix: newPrefix)
+            await control.send(.log("rotated \(oldPrefix) -> \(newPrefix)"))
         } else {
-            captureStatuses = []
-            micInput = nil
+            link.clearSnapshot()
             await control.send(.status(statusEvent()))
         }
-        await finalizer.enqueue(.init(prefix: oldPrefix, speakers: nil))
     }
 
     // MARK: - quit
@@ -558,240 +424,12 @@ actor ServeSession {
         if recording {
             await stop()
         }
-        if let peerListener {
-            for state in peerStates.values {
-                state.pingTask?.cancel()
-            }
-            peerStates.removeAll()
-            await peerListener.stop()
-            self.peerListener = nil
+        // 裏の閉じる仕事と、閉じた収録の合成の待ち（上限がある）が終わるのを待ってから止める
+        await lifecycle.waitUntilIdle()
+        for task in Array(closing.values) {
+            await task.value
         }
         await finalizer.shutdown()
-    }
-
-    private static func ms(_ date: Date) -> Int64 {
-        Int64((date.timeIntervalSince1970 * 1000).rounded())
-    }
-
-    // MARK: - peer: pairing / listener lifecycle
-
-    /// `Command.pairCode`から呼ばれる。既存listenerがあれば止めてから、渡されたpairing codeで
-    /// 新しいlistenerを起動し直す（appが「再生成」でcodeを変えた場合の再起動を兼ねる）
-    private func setPairingCode(_ code: String) async {
-        if let peerListener {
-            for state in peerStates.values {
-                state.pingTask?.cancel()
-            }
-            peerStates.removeAll()
-            await peerListener.stop()
-            self.peerListener = nil
-        }
-
-        let listener = PeerListener(
-            pairingCode: code,
-            serviceName: device.name,
-            onMessage: { [weak self] connectionID, message in
-                await self?.handlePeer(message, from: connectionID)
-            },
-            onDisconnect: { [weak self] connectionID in
-                await self?.handlePeerDisconnect(connectionID)
-            }
-        )
-        do {
-            try await listener.start()
-            peerListener = listener
-            await recovered(.startPeerListener)
-            await control.send(.log("peer listener started"))
-        } catch {
-            await fail(.startPeerListener, "failed to start peer listener: \(error)")
-        }
-    }
-
-    // MARK: - peer: message handling
-
-    private func handlePeer(_ message: PeerMessage, from connectionID: PeerConnectionID) async {
-        switch message {
-        case .hello(let hello):
-            await handleHello(hello, from: connectionID)
-        case .pong(let pingID, let t0, let t1, let t2):
-            await handlePong(pingID: pingID, t0: t0, t1: t1, t2: t2, from: connectionID)
-        case .seg(let segment):
-            await handleSeg(segment, from: connectionID)
-        case .watchStatus(let snapshot):
-            await control.send(.watchStatus(snapshot))
-        case .helloAck, .ping, .ack:
-            // Macはserver側でこれらは送るだけなので、届いても無視する
-            break
-        }
-    }
-
-    private func handlePeerDisconnect(_ connectionID: PeerConnectionID) async {
-        guard let state = peerStates[connectionID] else { return }
-        state.pingTask?.cancel()
-        peerStates[connectionID] = nil
-        if let hello = state.hello {
-            await control.send(
-                .peer(device: hello.device, deviceName: hello.deviceName, connected: false))
-        }
-    }
-
-    private func handleHello(_ hello: HelloMessage, from connectionID: PeerConnectionID) async {
-        // 同じ接続へのhello再送（通常は無いはず）でping Taskを孤立させないよう、
-        // 既存stateがあれば先にcancelしてから作り直す
-        peerStates[connectionID]?.pingTask?.cancel()
-        peerStates[connectionID] = PeerState(hello: hello)
-
-        let now = Int64((Date().timeIntervalSince1970 * 1000).rounded())
-        let accepted = hello.protocolVersion == HelloMessage.currentProtocolVersion
-        let reason: String? =
-            accepted ? nil : "unsupported protocol_version \(hello.protocolVersion)"
-        guard let peerListener else { return }
-        await peerListener.send(
-            .helloAck(HelloAckMessage(serverTimeMS: now, accepted: accepted, reason: reason)),
-            to: connectionID)
-
-        await control.send(
-            .peer(device: hello.device, deviceName: hello.deviceName, connected: true))
-
-        guard accepted else { return }
-
-        for _ in 1...5 {
-            await sendNextPing(to: connectionID)
-        }
-        let task = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
-                if Task.isCancelled { return }
-                await self?.sendNextPing(to: connectionID)
-            }
-        }
-        // 5回のimmediate ping送信中に切断されて既にstateが消えている場合、taskを
-        // どこにも保持せず孤立させないようcancelする
-        if peerStates[connectionID] != nil {
-            peerStates[connectionID]?.pingTask = task
-        } else {
-            task.cancel()
-        }
-    }
-
-    private func sendNextPing(to connectionID: PeerConnectionID) async {
-        guard peerStates[connectionID] != nil, let peerListener else { return }
-        peerStates[connectionID]!.pingID += 1
-        let pingID = peerStates[connectionID]!.pingID
-        let t0 = Int64((Date().timeIntervalSince1970 * 1000).rounded())
-        peerStates[connectionID]!.pingSent[pingID] = t0
-        await peerListener.send(.ping(id: pingID, t0: t0), to: connectionID)
-    }
-
-    private func handlePong(
-        pingID: Int, t0: Int64, t1: Int64, t2: Int64, from connectionID: PeerConnectionID
-    ) async {
-        guard var state = peerStates[connectionID] else { return }
-        // 実際にこちらから送ったpingへの応答かを確認する（一致しなければ捨てる）
-        guard state.pingSent.removeValue(forKey: pingID) != nil else {
-            peerStates[connectionID] = state
-            return
-        }
-
-        let t3 = Int64((Date().timeIntervalSince1970 * 1000).rounded())
-        state.offsetSamples.append(ClockOffset.sample(t0: t0, t1: t1, t2: t2, t3: t3))
-        peerStates[connectionID] = state
-
-        guard let best = ClockOffset.best(state.offsetSamples), let hello = state.hello else {
-            return
-        }
-        guard recording, !recordedPeerDevices.contains(hello.device) else { return }
-
-        let record = DeviceRecord(
-            device: hello.device, deviceName: hello.deviceName, owner: hello.owner,
-            platform: hello.platform, offsetMS: best.offsetMS)
-        do {
-            try await archive.appendLive(.device(record))
-            recordedPeerDevices.insert(hello.device)
-            await recovered(.appendLive)
-        } catch {
-            await fail(.appendLive, "failed to append device record: \(error)")
-        }
-    }
-
-    // MARK: - peer: seg / ack / routing
-
-    private func handleSeg(_ segment: Segment, from connectionID: PeerConnectionID) async {
-        guard let peerListener else { return }
-
-        let cursor = cursorValue(for: segment.device)
-        guard segment.seq > cursor else {
-            // 既に受信済み: 破棄するがackはし直す（iPhone側が再送を止められるように）
-            await peerListener.send(.ack(seq: segment.seq), to: connectionID)
-            return
-        }
-
-        var seg = segment
-        let bestOffsetMS = peerStates[connectionID].flatMap { ClockOffset.best($0.offsetSamples)?.offsetMS }
-        seg.clockOffsetMS = ClockOffset.segmentOffsetMS(fromRemoteOffset: bestOffsetMS ?? 0)
-        let receivedAt = Int64((Date().timeIntervalSince1970 * 1000).rounded())
-        seg.receivedAt = receivedAt
-
-        let normalizedStart = seg.start + seg.clockOffsetMS
-        let matchedPrefix = SessionMatcher.match(
-            segmentStartMS: normalizedStart, sessions: await archive.sessions(in: outputDirectory))
-
-        let outcome: PeerSegOutcome
-        if let matchedPrefix, recording, matchedPrefix == currentPrefix {
-            outcome = .current
-            do {
-                try await archive.appendLive(.segment(seg))
-                for utterance in reconciler.apply(.segment(seg)) {
-                    await control.send(.utterance(utterance))
-                }
-                await recovered(.appendLive)
-            } catch {
-                await fail(.appendLive, "failed to append peer segment: \(error)")
-            }
-        } else if let matchedPrefix {
-            outcome = .other
-            do {
-                try await archive.appendAndRender([.segment(seg)], prefix: matchedPrefix, in: outputDirectory)
-                await recovered(.appendPeerOther)
-                await control.send(.log("appended peer seg to \(matchedPrefix), final.md regenerated"))
-            } catch {
-                await fail(.appendPeerOther, "failed to append peer seg to \(matchedPrefix): \(error)")
-            }
-        } else {
-            outcome = .orphan
-            do {
-                try await archive.appendOrphan(seg, in: outputDirectory)
-                await recovered(.appendOrphan)
-                await control.send(
-                    .log("no matching session for peer seg from \(seg.device), appended to orphans.jsonl"))
-            } catch {
-                await fail(.appendOrphan, "failed to append orphan seg: \(error)")
-            }
-        }
-
-        // appendが失敗してもsegは受信済みなので、受信自体はアプリへ伝える
-        await control.send(
-            .peerSeg(device: seg.device, deviceName: seg.deviceName, receivedAt: receivedAt, outcome: outcome,
-                platform: seg.platform))
-
-        updateCursor(device: seg.device, seq: seg.seq)
-        await peerListener.send(.ack(seq: seg.seq), to: connectionID)
-    }
-
-    private func cursorValue(for device: String) -> Int {
-        if let cached = receivedCursors[device] {
-            return cached
-        }
-        let loaded = receivedCursorStore.load(device: device)
-        receivedCursors[device] = loaded
-        return loaded
-    }
-
-    private func updateCursor(device: String, seq: Int) {
-        let current = receivedCursors[device] ?? 0
-        guard seq > current else { return }
-        receivedCursors[device] = seq
-        try? receivedCursorStore.save(device: device, seq: seq)
     }
 }
 #endif

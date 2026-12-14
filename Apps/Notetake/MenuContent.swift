@@ -25,10 +25,6 @@ struct MenuContent: View {
             Text("次の区切り " + Self.nextRotationFormatter.string(from: nextRotationAt))
                 .foregroundStyle(.secondary)
         }
-        if !appModel.connectedPeers.isEmpty {
-            Text("接続: " + appModel.connectedPeerNames.joined(separator: "/"))
-                .foregroundStyle(.secondary)
-        }
         if let lastLog = appModel.lastLog {
             Text(lastLog)
                 .foregroundStyle(.secondary)
@@ -52,10 +48,6 @@ struct MenuContent: View {
         Button("ライブパネルを開く") {
             NSApp.activate()
             openWindow(id: "live")
-        }
-        Button("iPhoneとペアリング") {
-            NSApp.activate()
-            openWindow(id: "pairing")
         }
         Button("フォルダを開く") { appModel.openOutputFolder() }
             .disabled(appModel.outputDirectory == nil)

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Reconcilerが生成する統合済み発話。同一の発話に属する複数device由来segを1件へまとめたもの。
+/// Reconcilerが生成する発話。1つのsegが1件の発話になる。
 public struct Utterance: Codable, Sendable, Equatable, Identifiable {
     public var id: UUID            // 最初に受け取ったsegのid（安定）
     public var start: Int64        // 正規化後 epoch ms
@@ -16,6 +16,10 @@ public struct Utterance: Codable, Sendable, Equatable, Identifiable {
     public var sources: [UUID]     // 統合したseg id（受信順）
     public var devices: [String]   // 統合したdevice id
     public var direction: Direction?  // 統合したsegのうちconfidence最大のdirection
+    /// `text`がどの段の文か。無ければL1（旧形式）
+    @LayerDefaultingToL1 public var layer: Layer = .L1
+    /// L2・L3で文が変わった時だけ、変わる前（L1）の文。ライブ表示が「直した発話」に印を付ける根拠
+    public var l1Text: String? = nil
 
     // 場所ラベル(LocationLabel)専用: 本文の勝者(input/platform/source/direction)とは別に、
     // 統合したsegのうちlevel_dbfsが最大のもの(話者に最も近いマイク)を追跡する（issue #6）
@@ -24,6 +28,8 @@ public struct Utterance: Codable, Sendable, Equatable, Identifiable {
     public var locationSource: Source
     public var locationDirection: Direction?
     public var locationLevelDBFS: Double?
+    /// この発話を作ったsegの収録のprefix。無ければ旧形式。ライブ表示が、閉じた収録の遅れた再送を今の収録へ混ぜない根拠
+    public var prefix: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -40,6 +46,9 @@ public struct Utterance: Codable, Sendable, Equatable, Identifiable {
         case sources
         case devices
         case direction
+        case layer
+        case l1Text = "l1_text"
+        case prefix
         case locationInput = "location_input"
         case locationPlatform = "location_platform"
         case locationSource = "location_source"

@@ -107,6 +107,16 @@ private func controls(
     #expect(entry("2026-10-06_1005").title == "2026-10-06_1005")
 }
 
+@Test func recordingTitleIgnoresTheDeviceMarkAndExposesIt() {
+    func entry(_ prefix: String) -> RecordingEntry {
+        RecordingEntry(prefix: prefix, finalizedRun: nil, speakers: [], hasRawAudio: false)
+    }
+    #expect(entry("2026-12-11_153045-iphone").title == "2026-12-11 15:30:45")
+    #expect(entry("2026-12-11_153045-iphone").deviceMark == "iphone")
+    #expect(entry("2026-12-11_153045").deviceMark == nil)
+    #expect(entry("not-a-prefix").deviceMark == nil)
+}
+
 @Test func durationLabelShowsMinutesAndSeconds() {
     #expect(DurationLabel.text(seconds: 0) == "0:00")
     #expect(DurationLabel.text(seconds: 59.6) == "1:00")

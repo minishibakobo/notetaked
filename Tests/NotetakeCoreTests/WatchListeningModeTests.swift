@@ -9,32 +9,17 @@ private func enabledMode(at ms: Int64 = 1_000) -> WatchListeningMode {
 }
 
 @Test func disabledStops() {
-    #expect(WatchListeningMode().decide(nowMS: 5, isMicRecording: false) == .stop)
+    #expect(WatchListeningMode().decide(nowMS: 5) == .stop)
 }
 
 @Test func enabledPlays() {
-    #expect(enabledMode().decide(nowMS: 2_000, isMicRecording: false) == .play)
+    #expect(enabledMode().decide(nowMS: 2_000) == .play)
 }
 
 @Test func autoOffAfterTwelveHours() {
     let mode = enabledMode(at: 1_000)
-    #expect(mode.decide(nowMS: 1_000 + WatchListeningMode.autoOffMS - 1, isMicRecording: false) == .play)
-    #expect(mode.decide(nowMS: 1_000 + WatchListeningMode.autoOffMS, isMicRecording: false) == .stopAndDisable)
-}
-
-@Test func micRecordingPausesTheSilence() {
-    #expect(enabledMode().decide(nowMS: 2_000, isMicRecording: true) == .stop)
-}
-
-@Test func resumesAfterMicRecording() {
-    let mode = enabledMode()
-    #expect(mode.decide(nowMS: 2_000, isMicRecording: true) == .stop)
-    #expect(mode.decide(nowMS: 3_000, isMicRecording: false) == .play)
-}
-
-@Test func expiredModeDisablesEvenWhileMicRecording() {
-    let mode = enabledMode(at: 0)
-    #expect(mode.decide(nowMS: WatchListeningMode.autoOffMS, isMicRecording: true) == .stopAndDisable)
+    #expect(mode.decide(nowMS: 1_000 + WatchListeningMode.autoOffMS - 1) == .play)
+    #expect(mode.decide(nowMS: 1_000 + WatchListeningMode.autoOffMS) == .stopAndDisable)
 }
 
 @Test func disableClearsTheStamp() {
@@ -51,7 +36,7 @@ private func enabledMode(at ms: Int64 = 1_000) -> WatchListeningMode {
 
 @Test func enabledWithoutStampDisables() {
     let mode = WatchListeningMode(enabled: true, enabledAtMS: nil)
-    #expect(mode.decide(nowMS: 5, isMicRecording: false) == .stopAndDisable)
+    #expect(mode.decide(nowMS: 5) == .stopAndDisable)
     #expect(mode.remainingUntilAutoOffMS(nowMS: 5) == 0)
 }
 

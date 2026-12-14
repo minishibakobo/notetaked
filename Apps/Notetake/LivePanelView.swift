@@ -9,7 +9,7 @@ struct LivePanelView: View {
     @State private var floating = false
     @State private var availableInputDevices: [InputDevice] = []
 
-    private static let bottomAnchorID = "bottom"
+    fileprivate static let bottomAnchorID = "bottom"
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -24,13 +24,6 @@ struct LivePanelView: View {
         formatter.timeZone = .current
         return formatter
     }()
-
-    /// mic → system → watchの順で並べたvolatile行。
-    private var orderedVolatile: [(source: Source, text: String)] {
-        [Source.mic, .system, .watch].compactMap { source in
-            appModel.volatile[source].map { (source, $0) }
-        }
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -73,12 +66,8 @@ struct LivePanelView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(appModel.utterances) { utterance in
-                            UtteranceRow(utterance: utterance, timeFormatter: Self.timeFormatter)
-                        }
-                        ForEach(orderedVolatile, id: \.source) { entry in
-                            VolatileRow(source: entry.source, text: entry.text)
-                        }
+                        UtteranceList(display: appModel.display, timeFormatter: Self.timeFormatter)
+                        VolatileList(display: appModel.display)
                         Color.clear
                             .frame(height: 1)
                             .id(Self.bottomAnchorID)
@@ -86,12 +75,7 @@ struct LivePanelView: View {
                     .padding()
                 }
                 .textSelection(.enabled)
-                .onChange(of: appModel.utterances.count) {
-                    proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
-                }
-                .onChange(of: orderedVolatile.map(\.text).joined()) {
-                    proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
-                }
+                .background { ScrollFollower(display: appModel.display, proxy: proxy) }
             }
             Divider()
             StatusArea(appModel: appModel, statusText: statusText)
@@ -110,9 +94,6 @@ struct LivePanelView: View {
         }
         if let inputName = appModel.inputName {
             text += " 入力: \(inputName)（空間: \(appModel.inputSpatial == true ? "対応" : "非対応")）"
-        }
-        if !appModel.connectedPeers.isEmpty {
-            text += " 接続: " + appModel.connectedPeerNames.joined(separator: "/")
         }
         return text
     }
@@ -190,6 +171,54 @@ private struct WrappingLayout: Layout {
     }
 }
 
+/// 発話の一覧。`display.utterances`だけを読み、暫定文（`display.volatile`）は読まないので、暫定文の更新では描き直されない。
+/// 暫定文を読むのは`VolatileList`と`ScrollFollower`で、どちらも何も描かないか暫定文の行だけを描く
+private struct UtteranceList: View {
+    let display: LiveDisplayModel
+    let timeFormatter: DateFormatter
+
+    var body: some View {
+        ForEach(display.utterances) { utterance in
+            UtteranceRow(utterance: utterance, timeFormatter: timeFormatter)
+        }
+    }
+}
+
+/// 認識中（未確定）のテキスト。mic → systemの順で並べる
+private struct VolatileList: View {
+    let display: LiveDisplayModel
+
+    private var ordered: [(source: Source, text: String)] {
+        [Source.mic, .system].compactMap { source in
+            display.volatile[source].map { (source, $0) }
+        }
+    }
+
+    var body: some View {
+        ForEach(ordered, id: \.source) { entry in
+            VolatileRow(source: entry.source, text: entry.text)
+        }
+    }
+}
+
+/// 発話か暫定文が変わったら末尾へスクロールする。`onChange`は`ForEach`に付けると行ごとに掛かるので、
+/// 何も描かないこのviewに集める。一覧と暫定文を読むのはここと各一覧のviewだけで、互いを描き直さない
+private struct ScrollFollower: View {
+    let display: LiveDisplayModel
+    let proxy: ScrollViewProxy
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: display.utterances.count) { scrollToBottom() }
+            .onChange(of: [Source.mic, .system].compactMap { display.volatile[$0] }.joined()) { scrollToBottom() }
+    }
+
+    private func scrollToBottom() {
+        proxy.scrollTo(LivePanelView.bottomAnchorID, anchor: .bottom)
+    }
+}
+
 /// 1件のutteranceを表示する行。収録中の発話には話者が付かないため、命名は「収録の話者」windowで行う。
 private struct UtteranceRow: View {
     let utterance: Utterance
@@ -205,6 +234,13 @@ private struct UtteranceRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(utterance.text)
+            if utterance.l1Text != nil {
+                Image(systemName: "sparkles")
+                    .font(.caption)
+                    .foregroundStyle(.tint)
+                    .help("端末上のLLMが直した文（直す前: \(utterance.l1Text ?? "")）")
+                    .accessibilityLabel("直した文")
+            }
         }
     }
 }

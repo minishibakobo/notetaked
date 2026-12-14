@@ -1,40 +1,6 @@
 import Foundation
 
-public enum WatchRecordingState: String, Codable, Sendable, Equatable {
-    case recording, halted, stopped, unknown
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self = WatchRecordingState(rawValue: raw) ?? .unknown
-    }
-}
-
-/// 小片1つ分のレベル。iPhoneが集計してMacへ中継する
-public struct WatchChunkLevel: Codable, Sendable, Equatable {
-    public var index: Int
-    public var startAtMS: Int64
-    public var durationMS: Int64?
-    public var maxDBFS: Double?
-    public var meanDBFS: Double?
-
-    public init(index: Int, startAtMS: Int64, durationMS: Int64? = nil, maxDBFS: Double? = nil, meanDBFS: Double? = nil) {
-        self.index = index
-        self.startAtMS = startAtMS
-        self.durationMS = durationMS
-        self.maxDBFS = maxDBFS
-        self.meanDBFS = meanDBFS
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case index
-        case startAtMS = "start_at_ms"
-        case durationMS = "duration_ms"
-        case maxDBFS = "max_dbfs"
-        case meanDBFS = "mean_dbfs"
-    }
-}
-
-/// iPhoneが組み立て、Macへ`watch_status`で送るWatchの状態。JSONはsnake_caseで`nil`の項目は出さない
+/// iPhoneが組み立てる、Watchの状態（画面に出し、診断用に保存する）。JSONはsnake_caseで`nil`の項目は出さない
 public struct WatchStatusSnapshot: Codable, Sendable, Equatable {
     /// `levels`の最大件数（新しい順。20秒の小片で30分）
     public static let maxLevels = 90

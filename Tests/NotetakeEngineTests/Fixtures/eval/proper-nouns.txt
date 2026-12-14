@@ -1,0 +1,1 @@
+Omarchyを入れたノートパソコンで、notetakedとFluidAudioの動作を確認しました。

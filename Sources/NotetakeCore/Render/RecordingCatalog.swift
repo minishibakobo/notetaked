@@ -1,25 +1,5 @@
 import Foundation
 
-/// 「収録の話者」windowの一覧の1行
-public struct RecordingEntry: Equatable, Sendable, Identifiable {
-    public var prefix: String
-    /// `<prefix>.speakers.json`の回。無ければ（従来の形式を含む）確定済みとして扱わない
-    public var finalizedRun: Int?
-    public var speakers: [SpeakersFile.Speaker]
-    /// 生音声が残っている
-    public var hasRawAudio: Bool
-
-    public var id: String { prefix }
-
-    /// 一覧に出す開始時刻（`2026-10-06 10:00:00`）。prefixの形でなければprefixをそのまま使う
-    public var title: String {
-        let parts = prefix.split(separator: "_")
-        guard parts.count == 2, parts[1].count == 6 else { return prefix }
-        let time = parts[1]
-        return "\(parts[0]) \(time.prefix(2)):\(time.dropFirst(2).prefix(2)):\(time.suffix(2))"
-    }
-}
-
 public enum DurationLabel {
     /// 発話秒数を`m:ss`にする（60分を超えれば分が3桁以上になる）
     public static func text(seconds: Double) -> String {

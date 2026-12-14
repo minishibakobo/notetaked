@@ -49,7 +49,8 @@ public struct FinalizedRuns: Sendable {
             return rename.run.map(activeRuns.contains) ?? true
         case .speakerMerge(let merge):
             return activeRuns.contains(merge.run)
-        case .session, .device, .sessionEnd, .finalized:
+        case .session, .device, .sessionEnd, .finalized, .revision:
+            // 改訂は、対象の発話を使わない時にReconcilerが捨てる
             return true
         }
     }

@@ -6,9 +6,6 @@ import Testing
     #expect(ServeOperation.desiredState.errorKey == "desired")
     #expect(ServeOperation.startRecording.errorKey == "recording.start")
     #expect(ServeOperation.appendLive.errorKey == "archive.live")
-    #expect(ServeOperation.appendPeerOther.errorKey == "peer.other")
-    #expect(ServeOperation.appendOrphan.errorKey == "peer.orphan")
-    #expect(ServeOperation.startPeerListener.errorKey == "peer.listener")
     #expect(ServeOperation.liveTranscription(.mic).errorKey == "live.mic")
     #expect(ServeOperation.liveTranscription(.system).errorKey == "live.system")
     #expect(ServeOperation.finalize(prefix: "2026-11-19-1234").errorKey == "final.2026-11-19-1234")
@@ -32,13 +29,13 @@ import Testing
 @Test func succeededOfAnotherOperationKeepsTheError() {
     var reporter = ServeErrorReporter()
     _ = reporter.failed(.appendLive, message: "x")
-    #expect(reporter.succeeded(.appendOrphan) == nil)
+    #expect(reporter.succeeded(.startRecording) == nil)
     #expect(reporter.succeeded(.appendLive) == .resolved(key: "archive.live"))
 }
 
 @Test func everyOperationRecoversByItsOwnSuccess() {
     let operations: [ServeOperation] = [
-        .desiredState, .startRecording, .appendLive, .appendPeerOther, .appendOrphan, .startPeerListener,
+        .desiredState, .startRecording, .appendLive,
         .liveTranscription(.mic), .liveTranscription(.system), .finalize(prefix: "a"),
     ]
     for operation in operations {
@@ -69,7 +66,6 @@ import Testing
     #expect(cleared == [.liveTranscription(.mic), .liveTranscription(.system), .appendLive])
     #expect(!cleared.contains(.startRecording))
     #expect(!cleared.contains(.desiredState))
-    #expect(!cleared.contains(.appendPeerOther))
     #expect(!cleared.contains(.finalize(prefix: "a")))
 }
 

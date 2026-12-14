@@ -1,13 +1,6 @@
 import Foundation
 import NotetakeCore
 
-/// micかsystemの音声を取り込み、`CaptureSink`へ渡す。開始の失敗や途中の停止は投げずに
-/// `noteState`で伝え、自分で再開を試みる
-protocol SourceCapture: AnyObject, Sendable {
-    func start(into sink: any CaptureSink) async
-    func stop() async
-}
-
 /// capture-daemonの本体。望む状態に合わせて取り込みと書き込み先を揃え、実状態を返す。
 /// 区切り（prefixだけが変わる）では取り込みを止めず、書き込み先だけを切り替える
 actor CaptureController {

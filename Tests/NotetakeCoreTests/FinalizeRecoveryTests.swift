@@ -49,6 +49,27 @@ private func temporaryDirectory() -> URL {
     #expect(FinalizeRecovery.actions(facts: facts, recordingPrefix: nil) == [.render(prefix: "a")])
 }
 
+@Test func recoveryResumesStageTwoOfAFinalizedSessionInsteadOfRendering() {
+    let facts = [
+        RawSessionFacts(prefix: "a", latestFinalizedRun: 1, finalIsStale: true, fusionPending: true),
+        RawSessionFacts(prefix: "b", latestFinalizedRun: 1, fusionPending: true),
+        RawSessionFacts(prefix: "c", latestFinalizedRun: 1),
+        RawSessionFacts(prefix: "d", fusionPending: true),
+    ]
+    #expect(
+        FinalizeRecovery.actions(facts: facts, recordingPrefix: nil) == [
+            .fuse(prefix: "a"), .fuse(prefix: "b"), .finalize(prefix: "d"),
+        ])
+}
+
+@Test func recoveryRetriesUnavailableFusionOnlyWhenAModelIsAvailable() {
+    let facts = [RawSessionFacts(prefix: "a", latestFinalizedRun: 1, fusionRetryable: true)]
+
+    #expect(FinalizeRecovery.actions(facts: facts, recordingPrefix: nil).isEmpty)
+    #expect(FinalizeRecovery.actions(facts: facts, recordingPrefix: nil, modelAvailable: false).isEmpty)
+    #expect(FinalizeRecovery.actions(facts: facts, recordingPrefix: nil, modelAvailable: true) == [.fuse(prefix: "a")])
+}
+
 @Test func recoveryReportsGivenUpSessionsOnly() {
     let facts = [
         RawSessionFacts(prefix: "a", failureCount: 4),

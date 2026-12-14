@@ -5,14 +5,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let appModel = AppModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        appModel.checkLoginItem(register: true)
+        appModel.errors.checkLoginItem(register: true)
         appModel.ensureDaemon()
+        appModel.startListeningForControl()
     }
 
     /// daemonへの`quit`送信〜最大2秒の終了待ちはmainスレッドをブロックできないため、
     /// `.terminateLater`で終了を保留し、非同期の`shutdownDaemon()`完了後に終了を再開する。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
+            // daemonの終了待ちの間に新しい命令（終了中の`start`など）を受けないよう、先に閉じる
+            appModel.stopListeningForControl()
             await appModel.shutdownDaemon()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
@@ -28,8 +31,7 @@ struct NotetakeApp: App {
         MenuBarExtra {
             MenuContent(appModel: appDelegate.appModel)
         } label: {
-            Image(systemName: appDelegate.appModel.hasError ? "exclamationmark.triangle" : "waveform")
-                .accessibilityLabel("Notetake")
+            MenuBarLabel(appModel: appDelegate.appModel)
         }
         Settings {
             SettingsView(appModel: appDelegate.appModel)
@@ -44,9 +46,21 @@ struct NotetakeApp: App {
             SpeakersWindowView(appModel: appDelegate.appModel)
         }
         .defaultSize(width: 760, height: 480)
-        Window("iPhoneとペアリング", id: "pairing") {
-            PairingQRView(appModel: appDelegate.appModel)
-        }
-        .defaultSize(width: 320, height: 380)
+    }
+}
+
+/// メニューバーのアイコン。メニューと違い常に存在するviewなので、`notetaked ctl panel`の要求を受けてライブパネルを開く。
+/// メニューの中身（`MenuContent`）は開くまで作られず、閉じていると要求を見られないため、ここで見る
+private struct MenuBarLabel: View {
+    let appModel: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: appModel.hasError ? "exclamationmark.triangle" : "waveform")
+            .accessibilityLabel("Notetake")
+            .onChange(of: appModel.livePanelOpenRequests) {
+                NSApp.activate()
+                openWindow(id: "live")
+            }
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 小片の受領・Watchの記録・文字起こし・受け取り箱の件数から、Macへ中継する`WatchStatusSnapshot`を組み立てる。
+/// 小片の受領・Watchの記録・文字起こし・受け取り箱の件数から、画面に出す`WatchStatusSnapshot`を組み立てる。
 /// 届く順は前後する（背面で溜まった前のsessionの小片、止まった後に届く止まる前の小片）ので、
 /// sessionと時刻の新しい方を勝たせ、古い入力で表示を巻き戻さない
 public struct WatchStatusTracker: Sendable, Equatable {

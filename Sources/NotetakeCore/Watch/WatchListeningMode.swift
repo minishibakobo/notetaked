@@ -28,14 +28,13 @@ public struct WatchListeningMode: Codable, Sendable, Equatable {
         enabledAtMS = nil
     }
 
-    /// 入切・mic収録の開始と停止・中断の終わり・前面化のたびに呼ぶ。
-    /// iPhoneのmic収録中は止める（`Recorder`のaudio sessionが背面を保つので、categoryを奪い合わない）
-    public func decide(nowMS: Int64, isMicRecording: Bool) -> Decision {
+    /// 入切・中断の終わり・前面化のたびに呼ぶ。mic収録中も止めない
+    /// （Watchの小片を受け取り続けるため。audio sessionの両立は`WatchListener`が行う）
+    public func decide(nowMS: Int64) -> Decision {
         guard enabled else { return .stop }
         // 入れた時刻が無い（壊れた保存）時は、期限を測れないので切る。期限無効のまま電池を使い続けない
         guard let enabledAtMS else { return .stopAndDisable }
         if nowMS - enabledAtMS >= Self.autoOffMS { return .stopAndDisable }
-        if isMicRecording { return .stop }
         return .play
     }
 

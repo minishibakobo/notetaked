@@ -58,6 +58,17 @@ private func result(run: Int = 1) -> FinalizeResult {
     #expect(finalized == FinalizedRecord(run: 1, device: "mac1", sources: [.mic, .system]))
 }
 
+@Test func importedFinalSegmentsAreLayerThree() {
+    let plan = FinalizeImport.plan(result: result(), info: info, prefix: "p", previous: nil, receivedAt: 0)
+    let segments = plan.records.compactMap { record -> Segment? in
+        if case .segment(let segment) = record { return segment }
+        return nil
+    }
+    #expect(!segments.isEmpty)
+    #expect(segments.allSatisfy { $0.layer == .L3 })
+    #expect(Reconciler.fold(plan.records).allSatisfy { $0.layer == .L3 })
+}
+
 @Test func importedRecordsFoldIntoNumberedSpeakers() {
     let plan = FinalizeImport.plan(result: result(), info: info, prefix: "p", previous: nil, receivedAt: 0)
     let utterances = Reconciler.fold(plan.records)

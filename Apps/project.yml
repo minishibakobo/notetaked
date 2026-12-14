@@ -22,7 +22,7 @@ targets:
     sources:
       - Notetake
       - Shared/LevelGraph.swift
-      - Shared/IndicatorSeverityColor.swift
+      - Shared/IndicatorSeverity+Color.swift
       - ../Sources/notetaked/Audio/InputDeviceProbe.swift
       - ../Sources/notetaked/Audio/AUHALInputCapture.swift
       - ../Sources/notetaked/Capture/CaptureSink.swift
@@ -62,28 +62,52 @@ targets:
   NotetakeMobile:
     type: application
     platform: iOS
-    sources: [NotetakeMobile, Shared/LevelGraph.swift, Shared/IndicatorSeverityColor.swift]
+    sources: [NotetakeMobile, Shared/LevelGraph.swift, Shared/IndicatorSeverity+Color.swift]
     dependencies:
       - package: NotetakeCore
         product: NotetakeCore
+      - package: NotetakeCore
+        product: NotetakeEngine
       - target: NotetakeWatch
     info:
       path: NotetakeMobile/Info.plist
       properties:
         UILaunchScreen: {}
         NSMicrophoneUsageDescription: 会議の音声を文字起こしするためにマイクを使います。
-        NSCameraUsageDescription: Macとペアリングする際にQRコードを読み取るためにカメラを使います。
-        NSLocalNetworkUsageDescription: 同じネットワーク上のMacへ文字起こし結果を送るために使います。
-        NSBonjourServices: [_notetake._tcp]
-        UIBackgroundModes: [audio]
+        # processing: 収録後の確定を前面を離れても続ける（BGContinuedProcessingTask）
+        UIBackgroundModes: [audio, processing]
+        # BGContinuedProcessingTaskは識別子にbundle IDを含める（ヘッダの規定）。ワイルドカードの登録が通らない時のために固定名も許可する
+        BGTaskSchedulerPermittedIdentifiers:
+          - io.github.bash0c7.notetake.ios.finalize.*
+          - io.github.bash0c7.notetake.ios.finalize
+        # Documents（収録の読み物・記録）を「ファイル」appから見せ、その場で開けるようにする
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.bash0c7.notetake.ios
         TARGETED_DEVICE_FAMILY: "1"
+  # package全体のschemeはmacOS専用のnotetakedを巻き込んでiOS向けに落ちるため、iOSでのEngineのtestはここで受ける。
+  NotetakeEngineTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ../Tests/NotetakeEngineTests
+        excludes: ["Fixtures/**"]
+      - path: ../Tests/NotetakeEngineTests/Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: NotetakeCore
+        product: NotetakeEngine
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.bash0c7.notetake.enginetests
   NotetakeWatch:
     type: application
     platform: watchOS
-    sources: [NotetakeWatch, Shared/IndicatorSeverityColor.swift]
+    sources: [NotetakeWatch, Shared/IndicatorSeverity+Color.swift]
     dependencies:
       - package: NotetakeCore
         product: NotetakeCore

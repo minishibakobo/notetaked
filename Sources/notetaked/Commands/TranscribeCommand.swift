@@ -2,6 +2,7 @@ import ArgumentParser
 import AVFoundation
 import Foundation
 import NotetakeCore
+import NotetakeEngine
 
 #if canImport(Speech)
 import Speech
@@ -34,12 +35,12 @@ struct Transcribe: AsyncParsableCommand {
     @available(macOS 26, iOS 26, *)
     private func runTranscription() async throws {
         let selectedLocale = Locale(identifier: locale)
-        try await Transcriber.ensureAssets(locale: selectedLocale)
+        try await SystemLiveRecognizer.ensureAssets(locale: selectedLocale)
 
         let url = URL(fileURLWithPath: audioFile)
         let file = try AVAudioFile(forReading: url)
         let origin = Date()
-        let transcriber = try await Transcriber(locale: selectedLocale, origin: origin)
+        let transcriber = try await SystemLiveRecognizer(locale: selectedLocale, origin: origin)
         let converter = try AudioConverter(from: file.processingFormat, to: transcriber.inputFormat)
 
         let pieces = try await transcriber.start()

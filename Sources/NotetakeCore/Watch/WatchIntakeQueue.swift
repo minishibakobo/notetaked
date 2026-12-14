@@ -1,9 +1,5 @@
 import Foundation
 
-public protocol WatchChunkFeeding: Sendable {
-    func handle(_ entry: WatchInboxEntry) async
-}
-
 /// Watchの小片の受信を1本の列にする。`didReceive`ごとの`Task`とactorの再入で順序が崩れないよう、
 /// `AsyncStream`へ積み、1本の`Task`が順に`feeder.handle`する
 public actor WatchIntakeQueue {

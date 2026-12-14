@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import NotetakeCore
+import NotetakeEngine
 
 struct Finalize: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -51,10 +52,12 @@ struct Finalize: AsyncParsableCommand {
         defer { parentWatcher.cancel() }
 
         let reporter = FinalizeProgressReporter()
-        let result = try await FinalizeRunner.run(
-            sessionDirectory: sessionDirectory, run: runNumber, speakers: speakers,
-            locale: Locale(identifier: locale), reporter: reporter)
-        try JSONFile.write(result, to: CaptureSessionPaths.finalizeResultURL(sessionDirectory: sessionDirectory))
+        let engines = try await FinalizeEngines.system(
+            locale: Locale(identifier: locale), glossary: Glossary(), mode: .dual,
+            log: { FinalizeProgressReporter.write("finalize: \($0)") })
+        let result = try await FinalizeChildJob.run(
+            sessionDirectory: sessionDirectory, run: runNumber, speakers: speakers, engines: engines,
+            reporter: reporter)
         FinalizeProgressReporter.write(
             "finalize: 完了 run \(runNumber)（発話 \(result.sources.map(\.utterances.count).reduce(0, +))件）")
     }

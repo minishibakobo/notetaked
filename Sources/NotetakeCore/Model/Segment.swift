@@ -1,13 +1,5 @@
 import Foundation
 
-public enum Platform: String, Codable, Sendable {
-    case mac, ios, watchos
-}
-
-public enum Source: String, Codable, Sendable, CaseIterable {
-    case mic, system, watch
-}
-
 /// 確定処理が付ける印。`pass`が無いsegは収録中の暫定版
 public enum SegmentPass: String, Codable, Sendable {
     case final
@@ -46,6 +38,11 @@ public struct Segment: Codable, Sendable, Equatable, Identifiable {
     public var receivedAt: Int64?     // key: received_at
     public var pass: SegmentPass?     // 確定版は`final`。暫定版はnil
     public var run: Int?              // 確定版を作った確定処理の回の番号。暫定版はnil
+    /// 無ければL1（旧形式）。収録中のsegはL1で、合成後・確定後の文は`revision`が持つ
+    @LayerDefaultingToL1 public var layer: Layer = .L1
+    /// 収録中のsegだけが持つ、文のrun単位の時間範囲（壁時計のepoch ms。`start` / `end`と同じ時計）。
+    /// 収録後の二段目が、1つのライブの文を複数の確定版の境界で切り分けるために使う。無ければ（旧形式・確定版）nil
+    public var runs: [TranscriptRun]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -68,6 +65,8 @@ public struct Segment: Codable, Sendable, Equatable, Identifiable {
         case receivedAt = "received_at"
         case pass
         case run
+        case layer
+        case runs
     }
 
     public init(
@@ -90,7 +89,9 @@ public struct Segment: Codable, Sendable, Equatable, Identifiable {
         clockOffsetMS: Int64 = 0,
         receivedAt: Int64? = nil,
         pass: SegmentPass? = nil,
-        run: Int? = nil
+        run: Int? = nil,
+        layer: Layer = .L1,
+        runs: [TranscriptRun]? = nil
     ) {
         self.id = id
         self.session = session
@@ -112,5 +113,7 @@ public struct Segment: Codable, Sendable, Equatable, Identifiable {
         self.receivedAt = receivedAt
         self.pass = pass
         self.run = run
+        self.layer = layer
+        self.runs = runs
     }
 }

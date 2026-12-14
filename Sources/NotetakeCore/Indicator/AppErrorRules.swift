@@ -1,47 +1,5 @@
 import Foundation
 
-public enum AppErrorKey {
-    public static let daemon = "daemon"
-    public static let polish = "polish"
-    public static let loginItem = "loginItem"
-    /// capture-daemonが応答していない、または新しい収録へ切り替えていない
-    public static let captureDaemon = "captureDaemon"
-
-    public static func capture(_ source: Source) -> String { "capture.\(source.rawValue)" }
-
-    /// 取り込みが一定時間`retrying`のまま続いたsource。`capture`のkey（直近の失敗）とは別の原因なので分ける
-    public static func captureRetrying(_ source: Source) -> String { "capture.\(source.rawValue).retrying" }
-
-    /// serveが付けたkey。serveが再起動したらまとめて消せるよう、prefixで分ける
-    public static func serve(_ key: String) -> String { "serve:\(key)" }
-}
-
-/// serveの帯。daemonの失敗が同時にあれば、別の帯にせず2行目の理由として持つ
-public struct ServeBanner: Equatable, Sendable {
-    public var text: String
-    public var reason: String?
-
-    public init(text: String, reason: String?) {
-        self.text = text
-        self.reason = reason
-    }
-}
-
-/// sourceごとの`retrying`が続き始めた時刻。statusは変化した時にしか届かないので、
-/// 10秒続いたかはstatusの到着ではなく時刻で決める。そのために開始時刻と理由を持つ
-public struct CaptureRetryTracker: Equatable, Sendable {
-    public struct Entry: Equatable, Sendable {
-        public var sinceMS: Int64
-        public var reason: String?
-    }
-
-    fileprivate(set) var entries: [Source: Entry] = [:]
-
-    public init() {}
-
-    public var isEmpty: Bool { entries.isEmpty }
-}
-
 /// appが受け取るものからErrorBookへの変化。AppModelはここを呼ぶだけにして、規則を表示から切り離す
 public enum AppErrorRules {
     /// `retrying`が続いたら取り込めていないと見なす時間。短い再試行で警告を出さないため

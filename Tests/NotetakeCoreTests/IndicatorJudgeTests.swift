@@ -121,14 +121,6 @@ struct IndicatorJudgeTests {
         #expect(IndicatorJudge.judgeDaemon(lastUpdatedMS: nil, nowMS: 1_000)?.severity == .alert)
     }
 
-    @Test func peerDisconnectAfterConnectedIsACaution() {
-        let message = IndicatorJudge.judgePeer(wasConnected: true, connected: false)
-        #expect(message?.severity == .caution)
-        #expect(message?.text == "iPhoneとの接続が切れました")
-        #expect(IndicatorJudge.judgePeer(wasConnected: false, connected: false) == nil)
-        #expect(IndicatorJudge.judgePeer(wasConnected: true, connected: true) == nil)
-    }
-
     @Test func lidClosedAndMicUnavailableIsInfo() {
         let message = IndicatorJudge.lidClosedMessage(clamshellClosed: true, micUnavailable: true)
         #expect(message == IndicatorMessage(severity: .info, text: "蓋が閉じているため内蔵マイクは使えません"))
@@ -209,11 +201,6 @@ struct IndicatorJudgeTests {
         let late = IndicatorJudge.judge(input(history, lastTextAtMS: 10_000, nowMS: 13_000))
         #expect(late.severity == .alert)
         #expect(late.text == "音声が届いていません")
-    }
-
-    @Test func peerDisconnectNamesThePeer() {
-        let message = IndicatorJudge.judgePeer(wasConnected: true, connected: false, peerName: "Mac")
-        #expect(message?.text == "Macとの接続が切れました")
     }
 
     @Test func serveMessageIsNilWhileRunning() {

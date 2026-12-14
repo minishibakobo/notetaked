@@ -88,10 +88,10 @@ public enum FinalizeImport {
                     Segment(
                         id: utterance.id, session: prefix, seq: seq, device: info.device,
                         deviceName: info.deviceName,
-                        owner: OwnerLabel.label(for: source, configuredOwner: info.owner), platform: .mac,
+                        owner: OwnerLabel.label(for: source, configuredOwner: info.owner), platform: info.platform,
                         source: source, input: utterance.input, start: utterance.start, end: utterance.end,
                         text: utterance.text, confidence: utterance.confidence, levelDBFS: utterance.levelDBFS,
-                        speaker: tag, clockOffsetMS: 0, receivedAt: receivedAt, pass: .final, run: result.run)))
+                        speaker: tag, direction: utterance.direction, clockOffsetMS: 0, receivedAt: receivedAt, pass: .final, run: result.run, layer: .L3)))
         }
         for speaker in speakers {
             guard let name = speaker.name else { continue }

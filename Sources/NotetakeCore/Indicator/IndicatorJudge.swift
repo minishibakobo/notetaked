@@ -1,10 +1,5 @@
 import Foundation
 
-/// 表示の深刻度。cautionが黄、alertが赤、infoは色を付けない情報
-public enum IndicatorSeverity: Sendable, Equatable {
-    case normal, info, caution, alert
-}
-
 public struct IndicatorMessage: Sendable, Equatable {
     public var severity: IndicatorSeverity
     public var text: String
@@ -12,43 +7,6 @@ public struct IndicatorMessage: Sendable, Equatable {
     public init(severity: IndicatorSeverity, text: String) {
         self.severity = severity
         self.text = text
-    }
-}
-
-/// 1つのsourceの判定に要る入力。時刻はすべてms
-public struct SourceIndicatorInput: Sendable, Equatable {
-    public var history: LevelHistory
-    public var captureState: CaptureSourceState?
-    public var captureReason: String?
-    public var recording: Bool
-    public var recordingStartedAtMS: Int64?
-    public var lastTextAtMS: Int64?
-    public var nowMS: Int64
-    /// 蓋が閉じていて、収録するmicが内蔵。この時の無音・欠測は想定どおりなので赤にしない
-    public var lidClosedBuiltInMic: Bool
-    /// ちょうど-120 dBFSの無音を異常とみなす。何も再生していないsystem音声は常にこの値になるため、systemはfalse
-    public var zeroSilenceIsAnomaly: Bool
-
-    public init(
-        history: LevelHistory,
-        captureState: CaptureSourceState?,
-        captureReason: String?,
-        recording: Bool,
-        recordingStartedAtMS: Int64?,
-        lastTextAtMS: Int64?,
-        nowMS: Int64,
-        lidClosedBuiltInMic: Bool = false,
-        zeroSilenceIsAnomaly: Bool = true
-    ) {
-        self.history = history
-        self.captureState = captureState
-        self.captureReason = captureReason
-        self.recording = recording
-        self.recordingStartedAtMS = recordingStartedAtMS
-        self.lastTextAtMS = lastTextAtMS
-        self.nowMS = nowMS
-        self.lidClosedBuiltInMic = lidClosedBuiltInMic
-        self.zeroSilenceIsAnomaly = zeroSilenceIsAnomaly
     }
 }
 
@@ -120,12 +78,6 @@ public enum IndicatorJudge {
         if let lastExit { text += "（\(lastExit)）" }
         if let restartInSeconds { text += "。\(restartInSeconds)秒後に再起動します" }
         return IndicatorMessage(severity: .alert, text: text)
-    }
-
-    /// peerNameは切れた相手の呼び名。Macから見れば「iPhone」、iPhoneから見れば「Mac」
-    public static func judgePeer(wasConnected: Bool, connected: Bool, peerName: String = "iPhone") -> IndicatorMessage? {
-        guard wasConnected, !connected else { return nil }
-        return IndicatorMessage(severity: .caution, text: "\(peerName)との接続が切れました")
     }
 
     /// 蓋が閉じていて内蔵マイクが使えないのは想定どおりなので、赤にせず情報として出す
