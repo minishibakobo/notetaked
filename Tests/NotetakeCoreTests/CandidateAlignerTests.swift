@@ -179,3 +179,67 @@ private func dictation(_ text: String, _ start: Int64, _ end: Int64) -> FusionCa
     aligner.addPrimary(speech("後から来る", 2_000, 3_000), id: later, nowMS: 200)
     #expect(aligner.due(nowMS: 200).map(\.id) == [later])
 }
+
+// MARK: - 収録後の一括認識の組（Dの長さの半分以上が重なるSにだけ組にする）
+
+private func pairedSecondaries(
+    _ aligner: inout CandidateAligner, primaries: [(String, Int64, Int64)], dictation: FusionCandidate
+) -> [String: [String]] {
+    var ids: [UUID: String] = [:]
+    for (text, start, end) in primaries {
+        let id = UUID()
+        ids[id] = text
+        aligner.addPrimary(speech(text, start, end), id: id, nowMS: 0)
+    }
+    aligner.addSecondary(dictation, nowMS: 0)
+    var result: [String: [String]] = [:]
+    for entry in aligner.due(nowMS: Int64.max / 4) { result[ids[entry.id] ?? "?"] = entry.secondaries.map(\.text) }
+    return result
+}
+
+@Test func batchAlignerPairsADictationInsideOneSpeechPhrase() {
+    var aligner = CandidateAligner(secondaryMustBeMostlyInside: true)
+
+    let paired = pairedSecondaries(
+        &aligner, primaries: [("前", 0, 5_000), ("後", 5_000, 10_000)], dictation: dictation("D", 500, 4_500))
+
+    #expect(paired == ["前": ["D"], "後": []])
+}
+
+@Test func batchAlignerPairsADictationSpanningTwoSpeechPhrasesWithNeitherWhenNoneHoldsHalfOfIt() {
+    var aligner = CandidateAligner(secondaryMustBeMostlyInside: true)
+
+    // Dは0〜10秒で、前に4秒（40%）、後に4秒（40%）しか重ならない
+    let paired = pairedSecondaries(
+        &aligner, primaries: [("前", 1_000, 5_000), ("後", 5_000, 9_000)], dictation: dictation("D", 0, 10_000))
+
+    #expect(paired == ["前": [], "後": []])
+}
+
+@Test func batchAlignerPairsADictationMostlyInTheSecondSpeechPhraseOnlyWithThatOne() {
+    var aligner = CandidateAligner(secondaryMustBeMostlyInside: true)
+
+    // Dの8割が後の句にある
+    let paired = pairedSecondaries(
+        &aligner, primaries: [("前", 0, 2_000), ("後", 2_000, 10_000)], dictation: dictation("D", 1_000, 10_000))
+
+    #expect(paired == ["前": [], "後": ["D"]])
+}
+
+@Test func batchAlignerKeepsADictationThatOnlyJitterOverlapsTheNextPhrase() {
+    var aligner = CandidateAligner(secondaryMustBeMostlyInside: true)
+
+    let paired = pairedSecondaries(
+        &aligner, primaries: [("前", 0, 5_000), ("後", 5_000, 10_000)], dictation: dictation("D", 100, 5_300))
+
+    #expect(paired == ["前": ["D"], "後": []])
+}
+
+@Test func liveAlignerStillPairsADictationWithEveryOverlappingSpeechPhrase() {
+    var aligner = CandidateAligner()
+
+    let paired = pairedSecondaries(
+        &aligner, primaries: [("前", 1_000, 5_000), ("後", 5_000, 9_000)], dictation: dictation("D", 0, 10_000))
+
+    #expect(paired == ["前": ["D"], "後": ["D"]])
+}

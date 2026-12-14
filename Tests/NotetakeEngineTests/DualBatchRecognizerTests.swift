@@ -80,6 +80,13 @@ final class DualBatchRecognizerTests: XCTestCase {
         XCTAssertEqual(items.map(\.candidates.count), [2, 2])
     }
 
+    func testPairDoesNotGiveALongDictationPhraseToSpeechPhrasesThatEachHoldLessThanHalfOfIt() {
+        let items = DualBatchRecognizer.pair(
+            speech: [phrase("一", 1_000, 5_000), phrase("二", 5_000, 9_000)], dictation: [phrase("一二", 0, 10_000)])
+
+        XCTAssertEqual(items.map(\.candidates.count), [1, 1])
+    }
+
     func testTranscribeRunsBothRecognizersAndPairsTheirResults() async throws {
         let items = try await DualBatchRecognizer.transcribe(
             source: try source(), speech: FakeRecognizer(phrases: [phrase("今日", 0, 1_000)]),

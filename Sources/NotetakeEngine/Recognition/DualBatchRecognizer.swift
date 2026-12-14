@@ -54,9 +54,9 @@ public enum DualBatchRecognizer {
         return pair(speech: speechResult, dictation: dictationResult)
     }
 
-    /// Sの確定ごとに、時刻が重なるDの確定を組にする（組にする規則は`CandidateAligner`、ライブと同じ）
+    /// Sの確定ごとに、Dの確定を組にする（`CandidateAligner`。Dは長さの半分以上が重なるSにだけ付ける）
     static func pair(speech: [TranscribedPhrase], dictation: [TranscribedPhrase]) -> [Item] {
-        var aligner = CandidateAligner()
+        var aligner = CandidateAligner(secondaryMustBeMostlyInside: true)
         var items: [(id: UUID, phrase: TranscribedPhrase)] = []
         for phrase in speech {
             guard let candidate = candidate(of: phrase, engine: .speech) else { continue }

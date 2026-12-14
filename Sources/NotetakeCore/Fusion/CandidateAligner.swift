@@ -18,15 +18,24 @@ public struct CandidateAligner: Sendable {
     }
 
     private var primaryWaitMS: Int64
+    private let secondaryMustBeMostlyInside: Bool
     private let orphanTTLMS: Int64
     private var pending: [Pending] = []
     // primaryが出た後・来る前のDの確定も、重なるL1が来れば使うため、TTLの間は割り当て済みでも残す。
     private var finals: [Arrived] = []
     private var volatile: FusionCandidate?
 
-    public init(primaryWaitMS: Int64 = 4_000, orphanTTLMS: Int64 = 10_000) {
+    /// - Parameter secondaryMustBeMostlyInside: trueなら、Dの長さの半分以上が重なるSにだけ組にする。
+    ///   収録後の一括認識は、Dが無音で区切られず全体で1句になり、Sが複数の句に分かれるので、
+    ///   既定の規則（短い方の半分以上）だとDの全文が全ての句に付く。ライブは両方が小片ごとに確定するので既定のまま
+    public init(primaryWaitMS: Int64 = 4_000, orphanTTLMS: Int64 = 10_000, secondaryMustBeMostlyInside: Bool = false) {
         self.primaryWaitMS = primaryWaitMS
         self.orphanTTLMS = orphanTTLMS
+        self.secondaryMustBeMostlyInside = secondaryMustBeMostlyInside
+    }
+
+    private func pairs(_ primary: FusionCandidate, _ secondary: FusionCandidate) -> Bool {
+        secondaryMustBeMostlyInside ? primary.holdsMostOf(secondary) : secondary.belongs(with: primary)
     }
 
     /// Dが使えなくなった時に、組が増えないprimaryをこれ以上待たせない。待っているものは次の`due`で出る。
@@ -38,14 +47,14 @@ public struct CandidateAligner: Sendable {
     public mutating func addPrimary(_ c: FusionCandidate, id: UUID, nowMS: Int64) {
         dropExpiredFinals(nowMS: nowMS)
         var entry = Pending(id: id, primary: c, arrivedMS: nowMS)
-        entry.secondaries = finals.map(\.candidate).filter { $0.belongs(with: c) }
+        entry.secondaries = finals.map(\.candidate).filter { pairs(c, $0) }
         pending.append(entry)
     }
 
     public mutating func addSecondary(_ c: FusionCandidate, nowMS: Int64) {
         dropExpiredFinals(nowMS: nowMS)
         finals.append(Arrived(candidate: c, arrivedMS: nowMS))
-        for index in pending.indices where pending[index].primary.belongs(with: c) {
+        for index in pending.indices where pairs(pending[index].primary, c) {
             pending[index].secondaries.append(c)
         }
         if let current = volatile, current.overlaps(c) {

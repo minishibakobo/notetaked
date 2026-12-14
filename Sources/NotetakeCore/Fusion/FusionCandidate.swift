@@ -39,6 +39,14 @@ public struct FusionCandidate: Codable, Sendable, Equatable {
         max(0, min(endMS, other.endMS) - max(startMS, other.startMS))
     }
 
+    /// `secondary`の長さの半分以上がこの候補に重なるか。重なりが短い方の半分以上で足りる`belongs`と違い、
+    /// 長い`secondary`がこの候補を丸ごと覆うだけでは組にしない（2つの句にまたがるDを両方に付けると、
+    /// 合成が全文を出して重複するため）
+    func holdsMostOf(_ secondary: FusionCandidate) -> Bool {
+        let overlap = overlapMS(with: secondary)
+        return overlap > 0 && overlap * 2 >= secondary.endMS - secondary.startMS
+    }
+
     /// 組にしてよいか。重なりが短い方の長さの半分以上（1msだけ重なる別の発話を組にしない）。
     func belongs(with other: FusionCandidate) -> Bool {
         let overlap = overlapMS(with: other)
