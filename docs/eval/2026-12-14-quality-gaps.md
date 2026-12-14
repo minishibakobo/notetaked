@@ -245,3 +245,42 @@ CER。平均（最小〜最大。5回が全て同じなら平均だけ）。
 - 悪くなったもの: `tech-terms`の`batch-L3-stage1`が0.1667から0.2333（ライブのSと同じ誤り）になり、`batch-L3`も0.2333（用語集あり・なし）。`batch-L3`は改修前より悪い
 - 採否基準（全fixtureの`batch-L3`が改善または同じ）を満たさないので**採らない**（コードは戻した）。`live-L2`と同値になるだけで、一括認識がライブより良い場面（tech-terms）を失う
 
+#### Q2 round 3: ライブの1文が複数の確定版にまたがる（1対多）の切り出し
+
+- 規則（Core・純関数 `StageTwoPlan.liveSlices`）: ライブの1文が2つ以上の確定版にまたがり（`belongs`で判定）、そのどれもが合成不採用（`.kept`で`unavailable`でない）なら、ライブのL1の文を`runs`の時間範囲で確定版の境界に沿って切り分け、各確定版をその切れ端へ倒す（`keptDetail: "live"`）。runは重なりが最も長い確定版へ割り当てる（どれにも重ならなければ最も近い確定版）。runが無い・切れ端が空になる確定版がある・確定版が1つでも採用された（fused）か`unavailable`・確定版を2つのライブの文が取り合う・1対1/多対1で既に対応した確定版、のときは倒さない（今の動き）。1対1・多対1の規則は変更なし。L2の文は時間範囲を持たないので、この倒し先はL1の文
+- 評価: ライブの確定ごとの`runs`を`LiveLayerOutput.primary`に通した（`LiveUtterance.runs`）。`batch-L3-live`が同じ関数を使う。測定は`make daemon`相当のrelease build、`--repeat 5`、全fixture、用語集あり・なし（17:00〜18:01）
+- **本番（`StageTwoRunner`）にはまだつないでいない**: 本番のライブの記録（`timed.jsonl`の`seg`）に`runs`が無いので、本番では切り出せない（runが無い扱いで従来の動きのまま）。つなぐには`Segment`に`runs`（任意）を足して収録中に書く必要があり、記録形式の変更になる
+
+CER。平均（最小〜最大）。`round 2`は前の測定（修正(1)のみ）の`batch-L3-live`、`round 3`は今回の`batch-L3`（切り出し無し）と`batch-L3-live`。
+
+用語集なし:
+
+| fixture | live-L2 | round 2 batch-L3-live | round 3 batch-L3 | round 3 batch-L3-live |
+|---|---|---|---|---|
+| long | 0.0325（0.0292〜0.0357） | 0.0442（0.0422〜0.0487） | 0.0409（0.0390〜0.0422） | **0.0325（0.0292〜0.0357）** |
+| tech-terms | 0.2333 | 0.1667 | 0.1800（0.1667〜0.2333） | 0.1800（0.1667〜0.2333） |
+| quiet-voice | 0.0194（0.0000〜0.0323） | 0.0194 | 0.0000 | 0.0000 |
+| 他のfixture | live-L2と同じ | 同じ | 同じ | 同じ |
+
+用語集あり:
+
+| fixture | live-L2 | round 2 batch-L3-live | round 3 batch-L3 | round 3 batch-L3-live |
+|---|---|---|---|---|
+| long | 0.0227 | 0.0221（0.0162〜0.0390） | 0.0247（0.0162〜0.0422） | 0.0247（0.0162〜0.0422） |
+| tech-terms | 0.2067（0.1667〜0.2333） | 0.1800（0.1667〜0.2333） | 0.1800（0.1667〜0.2333） | 0.1800（0.1667〜0.2333） |
+| quiet-voice | 0.0065（0.0000〜0.0323） | 0.0000 | 0.0000 | 0.0000 |
+| 他のfixture | live-L2と同じ | 同じ | 同じ | 同じ |
+
+- `long`の用語集なし: `batch-L3-live`が`live-L2`と同じ0.0325になり、基準（`batch-L3-live` ≤ `live-L2`）を満たした（切り出し前は0.0442。同じ実行の`batch-L3`は0.0409）
+- 悪化したfixtureは無い。`batch-L3-live`は全fixtureで同じ実行の`batch-L3`以下（`long`なし以外は同じ値）。`tech-terms`の`batch-L3`が0.1667から0.1800になったのは、切り出しとは無関係な合成の揺れ（この規則は`tech-terms`で働かない。`batch-L3` = `batch-L3-live`）
+- `long`の用語集ありは`batch-L3-live` 0.0247が`live-L2` 0.0227を文字1つ分（約0.002）上回る。切り出しは働かず（合成が採用された行がある）、`batch-L3`そのものの揺れ（0.0162〜0.0422）。基準は`long`の用語集ありで未達のまま
+- 採否: 採用（Core・評価）。何も悪化させず、`long`の用語集なしの基準を満たした
+
+
+#### Q2 round 4: 切り出しを本番へつなぐ
+
+- 評価が使う規則を本番の二段目にもつないだ。`StageTwoRunner`は、合成の結果が出揃った後に`StageTwoPlan.liveSlices(records:eligible:)`（`eligible`は不採用で`unavailable`でない確定版のid）で1対多の切り出しを求め、1対1・多対1の対応が無い行だけ、その切れ端へ倒す（`keptDetail: "live"`）。照合・割り当ては評価と同じ`liveSlices(finals:lives:eligible:matched:)`で、閾値も同じ。切り出しは合成の結果が出揃ってから決まるので、合成の文脈（直前5文）には使わない
+- 記録形式: ライブのL1の`seg`に任意のkey `runs`（`[{"text","start","end"}]`、時刻は`start` / `end`と同じ壁時計のepoch ms）を足した。値が無い（旧形式・確定版・Speechがrunを返さない）時はkeyごと書かない。既存のkeyは変えていない。旧形式の行が`runs`無しで読めること、`runs`ありが往復することをテストで固定した
+- `SourceLane`が確定の発話を出す時に、segの開始・終了と同じ`LivePieceLocator`で各runを壁時計へ直す。1つでも直せないrunがあれば`runs`は付けない（一部だけでは切り分けを誤らせる）。Mac（`.tail`）とiPhone / Watchの`.push`は同じ`SourceLane`を通る。WatchのASRは`WatchRecordingIngest`が`liveSession.feed`でiPhone側のSourceLaneへ流すので、同じ経路
+- 容量の見積もり（実測ではない）: 1runのJSONは約60 byte（時刻13桁×2・キー・日本語1〜3文字）。日本語の連続した発話で毎分120〜220run程度と見て、毎分約7〜13KB（1時間で約0.5〜0.8MB）。収録の`timed.jsonl`は発話1文あたり約400 byteのメタデータが既にあり、runsは連続発話で数倍になるが、音声の生データ（毎分約1.9MB）よりは小さい
+- 評価のコードは変えていないので再測定はしていない

@@ -80,6 +80,41 @@ import Testing
         #expect(LiveAwareStageTwo.text(batch: batch, live: live) == "前後")
     }
 
+    @Test func aLiveSentenceOverTwoKeptBatchUtterancesIsSlicedByItsRuns() {
+        let live = [
+            LiveUtterance(
+                startMS: 0, endMS: 4_000, l1Text: "前半後半", l2Text: "前半後半（合成）",
+                runs: [
+                    TranscriptRun(text: "前半", startMS: 0, endMS: 2_000), TranscriptRun(text: "後半", startMS: 2_000, endMS: 4_000),
+                ])
+        ]
+        let batch = [
+            Self.batch("一括一", .kept(reason: .rejected), start: 0, end: 2_000),
+            Self.batch("一括二", .kept(reason: .failed("x")), start: 2_000, end: 4_000),
+        ]
+        #expect(LiveAwareStageTwo.text(batch: batch, live: live) == "前半後半")
+    }
+
+    @Test func aLiveSentenceOverTwoBatchUtterancesIsNotSlicedWhenOneOfThemWasFusedOrUnavailable() {
+        let live = [
+            LiveUtterance(
+                startMS: 0, endMS: 4_000, l1Text: "前半後半", l2Text: nil,
+                runs: [
+                    TranscriptRun(text: "前半", startMS: 0, endMS: 2_000), TranscriptRun(text: "後半", startMS: 2_000, endMS: 4_000),
+                ])
+        ]
+        let fused = [
+            Self.batch("一括一", .kept(reason: .rejected), start: 0, end: 2_000),
+            Self.batch("一括二", .fused(text: "合成二", basis: .speech), start: 2_000, end: 4_000),
+        ]
+        let unavailable = [
+            Self.batch("一括一", .kept(reason: .rejected), start: 0, end: 2_000),
+            Self.batch("一括二", .kept(reason: .unavailable), start: 2_000, end: 4_000),
+        ]
+        #expect(LiveAwareStageTwo.text(batch: fused, live: live) == "一括一合成二")
+        #expect(LiveAwareStageTwo.text(batch: unavailable, live: live) == "一括一一括二")
+    }
+
     @Test func repeatSummaryKeepsMeanMinMaxAndSkipsMissingValues() throws {
         func run(_ cer: Double, _ first: Int?) -> [EvalRow] {
             [

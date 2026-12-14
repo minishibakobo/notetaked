@@ -58,7 +58,7 @@ enum EvalAudio {
         private var firstVolatile: ContinuousClock.Instant?
         private var volatileCount = 0
         /// 確定（L1）の到着順
-        private var primaries: [(id: UUID, text: String, startMS: Int, endMS: Int)] = []
+        private var primaries: [(id: UUID, text: String, startMS: Int, endMS: Int, runs: [TranscriptRun])] = []
         private var readyCount = 0
         private var outcomes: [UUID: FusionOutcome] = [:]
 
@@ -73,12 +73,12 @@ enum EvalAudio {
             }
         }
 
-        func recordPrimary(id: UUID, candidate: FusionCandidate, at now: ContinuousClock.Instant) {
+        func recordPrimary(id: UUID, candidate: FusionCandidate, runs: [TranscriptRun], at now: ContinuousClock.Instant) {
             lock.withLock {
                 if firstText == nil, !candidate.text.isEmpty { firstText = now }
                 lastPiece = now
                 lastFinal = now
-                primaries.append((id, candidate.text, Int(candidate.startMS), Int(candidate.endMS)))
+                primaries.append((id, candidate.text, Int(candidate.startMS), Int(candidate.endMS), runs))
             }
         }
 
@@ -120,7 +120,8 @@ enum EvalAudio {
                     var l2: String?
                     if case .fused(let text, _)? = outcomes[primary.id] { l2 = text }
                     return LiveUtterance(
-                        startMS: primary.startMS, endMS: primary.endMS, l1Text: primary.text, l2Text: l2)
+                        startMS: primary.startMS, endMS: primary.endMS, l1Text: primary.text, l2Text: l2,
+                        runs: primary.runs)
                 }
                 return Snapshot(
                     firstText: firstText, lastPiece: lastPiece, lastFinal: lastFinal, firstFused: firstFused,
@@ -157,8 +158,8 @@ enum EvalAudio {
                 switch output {
                 case .volatile(let text):
                     arrivals.recordVolatile(text, at: clock.now)
-                case .primary(let id, let candidate):
-                    arrivals.recordPrimary(id: id, candidate: candidate, at: clock.now)
+                case .primary(let id, let candidate, let runs):
+                    arrivals.recordPrimary(id: id, candidate: candidate, runs: runs, at: clock.now)
                 case .candidatesReady(let id, let primary, let secondaries):
                     arrivals.recordReady()
                     await fusion.submit(

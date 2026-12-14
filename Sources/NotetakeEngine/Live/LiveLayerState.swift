@@ -25,7 +25,7 @@ struct LiveLayerState: Sendable {
         let candidate = Self.candidate(from: piece, engine: .speech)
         let id = UUID()
         aligner.addPrimary(candidate, id: id, nowMS: nowMS)
-        return [.primary(id: id, candidate: candidate)] + due(nowMS: nowMS)
+        return [.primary(id: id, candidate: candidate, runs: piece.runs)] + due(nowMS: nowMS)
     }
 
     mutating func dictation(_ piece: TranscriptPiece, nowMS: Int64) -> [LiveLayerOutput] {

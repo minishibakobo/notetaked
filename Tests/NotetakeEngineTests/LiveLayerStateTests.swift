@@ -31,7 +31,7 @@ final class LiveLayerStateTests: XCTestCase {
 
         let outputs = state.speech(piece("こんにちは", 0, 1_000, final: true), nowMS: 0)
 
-        guard case .primary(_, let candidate) = outputs.first else { return XCTFail("primaryが先頭に出る: \(outputs)") }
+        guard case .primary(_, let candidate, _) = outputs.first else { return XCTFail("primaryが先頭に出る: \(outputs)") }
         XCTAssertEqual(candidate.engine, .speech)
         XCTAssertEqual(candidate.text, "こんにちは")
         XCTAssertEqual(candidate.endMS, 1_000)

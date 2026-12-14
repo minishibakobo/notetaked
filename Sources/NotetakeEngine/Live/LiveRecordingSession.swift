@@ -298,7 +298,7 @@ public actor LiveRecordingSession {
             platform: configuration.platform,
             source: source, input: piece.input, start: piece.startMS, end: piece.endMS, text: piece.text,
             confidence: piece.confidence, levelDBFS: piece.levelDBFS, direction: piece.direction, clockOffsetMS: 0,
-            receivedAt: Self.ms(configuration.now()))
+            receivedAt: Self.ms(configuration.now()), runs: piece.runs.isEmpty ? nil : piece.runs)
         do {
             try await archive.appendLive(.segment(segment))
         } catch {

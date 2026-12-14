@@ -9,6 +9,8 @@ struct LiveUtterance: Equatable {
     var l1Text: String
     /// 合成（L2）の文。合成の結果が無い（失敗・待ち行列の見送り）発話はnil
     var l2Text: String?
+    /// L1の文のrun単位の時間範囲（音声の先頭からのms）。1つの文が複数の確定版にまたがる時の切り分けに使う
+    var runs: [TranscriptRun] = []
 }
 
 /// 収録後の一括認識（L3）の1発話。時刻は音声の先頭からのms
@@ -35,9 +37,23 @@ enum LiveAwareStageTwo {
             })
     }
 
+    /// 合成が不採用で、ライブの文へ倒してよい発話の添字
+    private static func eligible(_ batch: [BatchUtterance]) -> Set<Int> {
+        Set(batch.indices.filter { batch[$0].outcome?.usesLiveFallback == true })
+    }
+
     /// 発話の文をつないだ文。合成が不採用で、対応するライブの文があれば、一括認識の文の代わりにそれを使う
     static func text(batch: [BatchUtterance], live: [LiveUtterance]) -> String {
-        let sentences = sentences(batch: batch, live: live)
+        let finals = batch.map { StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)) }
+        var sentences = sentences(batch: batch, live: live)
+        // ライブの1文が複数の発話にまたがる時は、合成が全て不採用ならrunの時間範囲で切り分ける
+        let slices = StageTwoPlan.liveSlices(
+            finals: finals,
+            lives: live.map {
+                StageTwoPlan.LiveRuns(span: StageTwoPlan.Span(start: Int64($0.startMS), end: Int64($0.endMS)), runs: $0.runs)
+            },
+            eligible: eligible(batch), matched: Set(sentences.keys))
+        sentences.merge(slices) { matched, _ in matched }
         return batch.enumerated().map { index, utterance -> String in
             guard let outcome = utterance.outcome else { return utterance.stageOneText }
             return outcome.revisionRecord(

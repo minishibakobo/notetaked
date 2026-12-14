@@ -29,9 +29,9 @@ actor ScriptedRecognizer: LiveRecognizer {
         return stream
     }
 
-    func emit(_ text: String, _ start: Int64, _ end: Int64, final: Bool) {
+    func emit(_ text: String, _ start: Int64, _ end: Int64, final: Bool, runs: [TranscriptRun] = []) {
         continuation?.yield(
-            TranscriptPiece(text: text, startMS: start, endMS: end, confidence: nil, isFinal: final))
+            TranscriptPiece(text: text, startMS: start, endMS: end, confidence: nil, isFinal: final, runs: runs))
     }
 
     func feed(_ buffer: sending AVAudioPCMBuffer, at sampleTime: AVAudioFramePosition) {

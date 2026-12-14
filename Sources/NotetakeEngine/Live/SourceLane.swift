@@ -64,6 +64,8 @@ public actor SourceLane {
         public var levelDBFS: Double
         public var input: InputDevice
         public var direction: Direction?
+        /// 文のrun単位の時間範囲（壁時計）。1つでも壁時計へ直せないrunがあれば空（一部だけでは切り分けを誤らせる）
+        public var runs: [TranscriptRun] = []
     }
 
     public enum Event: Sendable {
@@ -351,8 +353,8 @@ public actor SourceLane {
         switch output {
         case .volatile(let text):
             emit(.volatile(text))
-        case .primary(let id, let candidate):
-            await acceptPrimary(id: id, candidate: candidate)
+        case .primary(let id, let candidate, let runs):
+            await acceptPrimary(id: id, candidate: candidate, runs: runs)
         case .candidatesReady(let id, let primary, let secondaries):
             // 確定を出せなかった発話は、合成しても書き込み先が無い
             guard let location = located.removeValue(forKey: id) else { return }
@@ -371,7 +373,7 @@ public actor SourceLane {
         }
     }
 
-    private func acceptPrimary(id: UUID, candidate: FusionCandidate) async {
+    private func acceptPrimary(id: UUID, candidate: FusionCandidate, runs: [TranscriptRun]) async {
         guard !candidate.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         // `.push`の時刻対応は書き手が持つ。`.tail`は`pollOnce`が足している
         if let writer { locator.timeline = writer.timeline }
@@ -394,7 +396,17 @@ public actor SourceLane {
                 Piece(
                     id: id, text: candidate.text, startMS: location.startMS, endMS: location.endMS,
                     confidence: candidate.confidence, levelDBFS: level,
-                    input: location.input ?? configuration.inputDevice, direction: direction)))
+                    input: location.input ?? configuration.inputDevice, direction: direction,
+                    runs: wallClock(runs))))
+    }
+
+    /// segと同じ`locator`で、runの時刻を壁時計へ直す
+    private func wallClock(_ runs: [TranscriptRun]) -> [TranscriptRun] {
+        let moved = runs.compactMap { run -> TranscriptRun? in
+            guard let location = locator.locate(startMS: run.startMS, endMS: run.endMS) else { return nil }
+            return TranscriptRun(text: run.text, startMS: location.startMS, endMS: location.endMS)
+        }
+        return moved.count == runs.count ? moved : []
     }
 
     /// 基準点が無ければ、feed開始からのmsのまま渡す（合成の文脈の並びが崩れるだけで、文は変わらない）

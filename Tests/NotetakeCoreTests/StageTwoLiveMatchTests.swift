@@ -151,3 +151,89 @@ private func records(
 
     #expect(StageTwoPlan.liveSentences(finals: spans, lives: lives) == [0: "あ"])
 }
+
+// MARK: - 1対多（ライブの1文が複数の確定版にまたがる）の切り出し
+
+private func run(_ text: String, _ start: Int64, _ end: Int64) -> TranscriptRun {
+    TranscriptRun(text: text, startMS: start, endMS: end)
+}
+
+private func span(_ start: Int64, _ end: Int64) -> StageTwoPlan.Span {
+    StageTwoPlan.Span(start: start, end: end)
+}
+
+@Test func aLiveSentenceOverTwoFinalsIsSlicedAtTheFinalsBoundary() {
+    let live = StageTwoPlan.LiveRuns(
+        span: span(0, 6_000), runs: [run("あい", 0, 2_000), run("うえ", 2_000, 4_000), run("おか", 4_000, 6_000)])
+
+    let slices = StageTwoPlan.liveSlices(
+        finals: [span(0, 4_000), span(4_000, 6_000)], lives: [live], eligible: [0, 1], matched: [])
+
+    #expect(slices == [0: "あいうえ", 1: "おか"])
+}
+
+@Test func aLiveSentenceOverThreeFinalsIsSlicedIntoThree() {
+    let live = StageTwoPlan.LiveRuns(
+        span: span(0, 9_000), runs: [run("一", 0, 3_000), run("二", 3_000, 6_000), run("三", 6_000, 9_000)])
+
+    let slices = StageTwoPlan.liveSlices(
+        finals: [span(0, 3_000), span(3_000, 6_000), span(6_000, 9_000)], lives: [live], eligible: [0, 1, 2], matched: [])
+
+    #expect(slices == [0: "一", 1: "二", 2: "三"])
+}
+
+@Test func aRunStraddlingABoundaryGoesToTheFinalHoldingMostOfIt() {
+    let live = StageTwoPlan.LiveRuns(
+        span: span(0, 6_000), runs: [run("前", 0, 3_000), run("またぎ", 3_000, 5_000), run("後", 5_000, 6_000)])
+
+    // 境界が3.5秒なら「またぎ」（3〜5秒）は後の確定版に1.5秒、前に0.5秒
+    let mostlyAfter = StageTwoPlan.liveSlices(
+        finals: [span(0, 3_500), span(3_500, 6_000)], lives: [live], eligible: [0, 1], matched: [])
+    // 境界が4.5秒なら前の確定版に1.5秒、後に0.5秒
+    let mostlyBefore = StageTwoPlan.liveSlices(
+        finals: [span(0, 4_500), span(4_500, 6_000)], lives: [live], eligible: [0, 1], matched: [])
+
+    #expect(mostlyAfter == [0: "前", 1: "またぎ後"])
+    #expect(mostlyBefore == [0: "前またぎ", 1: "後"])
+}
+
+@Test func aLiveSentenceWithoutRunsIsNotSliced() {
+    let live = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [])
+
+    #expect(
+        StageTwoPlan.liveSlices(finals: [span(0, 3_000), span(3_000, 6_000)], lives: [live], eligible: [0, 1], matched: [])
+            .isEmpty)
+}
+
+@Test func aLiveSentenceIsNotSlicedWhenOneOfItsFinalsWasFusedOrIsAlreadyMatched() {
+    let live = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [run("あ", 0, 3_000), run("い", 3_000, 6_000)])
+    let finals = [span(0, 3_000), span(3_000, 6_000)]
+
+    #expect(StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0], matched: []).isEmpty)
+    #expect(StageTwoPlan.liveSlices(finals: finals, lives: [live], eligible: [0, 1], matched: [1]).isEmpty)
+}
+
+@Test func aLiveSentenceIsNotSlicedWhenAFinalWouldGetAnEmptySlice() {
+    let live = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [run("あい", 0, 3_000), run("  ", 3_000, 6_000)])
+
+    #expect(
+        StageTwoPlan.liveSlices(finals: [span(0, 3_000), span(3_000, 6_000)], lives: [live], eligible: [0, 1], matched: [])
+            .isEmpty)
+}
+
+@Test func aFinalContestedByTwoLiveSentencesIsNotSliced() {
+    let first = StageTwoPlan.LiveRuns(span: span(0, 6_000), runs: [run("あ", 0, 3_000), run("い", 3_000, 6_000)])
+    let second = StageTwoPlan.LiveRuns(span: span(3_000, 9_000), runs: [run("う", 3_000, 6_000), run("え", 6_000, 9_000)])
+
+    let slices = StageTwoPlan.liveSlices(
+        finals: [span(0, 3_000), span(3_000, 6_000), span(6_000, 9_000)], lives: [first, second], eligible: [0, 1, 2],
+        matched: [])
+
+    #expect(slices.isEmpty)
+}
+
+@Test func aLiveSentenceThatFitsOneFinalIsLeftToTheOneToOneRule() {
+    let live = StageTwoPlan.LiveRuns(span: span(0, 3_000), runs: [run("あ", 0, 3_000)])
+
+    #expect(StageTwoPlan.liveSlices(finals: [span(0, 3_000)], lives: [live], eligible: [0], matched: []).isEmpty)
+}

@@ -146,6 +146,31 @@ final class SourceLaneTailTests: XCTestCase {
         XCTAssertEqual(candidate.secondaries.map(\.startMS), [anchorMS + 1_000])
     }
 
+    func testPiecesCarryTheirRunsOnTheSameWallClockAsTheSegment() async throws {
+        let rig = try makeRig()
+        try appendAudio(rig, samples: 48_000)
+        try appendMeta(rig, .anchor(CaptureAnchor(sample: 0, ms: anchorMS)))
+        try await startLane(rig)
+        _ = await waitForFed(rig, frames: 48_000)
+        let runs = [
+            TranscriptRun(text: "テ", startMS: 1_000, endMS: 1_400), TranscriptRun(text: "スト", startMS: 1_400, endMS: 2_000),
+        ]
+        await rig.speech.emit("テスト", 1_000, 2_000, final: true, runs: runs)
+        await rig.dictation.emit("テスト", 1_000, 2_000, final: true)
+        _ = await rig.collector.waitUntil { !rig.collector.pieces.isEmpty }
+        await rig.lane.stop()
+
+        let piece = try XCTUnwrap(rig.collector.pieces.first)
+        XCTAssertEqual(
+            piece.runs,
+            [
+                TranscriptRun(text: "テ", startMS: anchorMS + 1_000, endMS: anchorMS + 1_400),
+                TranscriptRun(text: "スト", startMS: anchorMS + 1_400, endMS: anchorMS + 2_000),
+            ])
+        XCTAssertEqual(piece.runs.first?.startMS, piece.startMS, "runの壁時計は、segの開始・終了と同じ変換")
+        XCTAssertEqual(piece.runs.last?.endMS, piece.endMS)
+    }
+
     func testAnInputDeviceRecordedInTheMetaWinsOverTheLanesFallback() async throws {
         let rig = try makeRig(source: .mic, inputDevice: InputDevice(name: "予備", uid: "fallback", spatial: false))
         let recorded = InputDevice(name: "AirPods", uid: "airpods", spatial: false)
