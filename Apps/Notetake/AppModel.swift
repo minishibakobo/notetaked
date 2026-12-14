@@ -71,6 +71,9 @@ final class AppModel {
     var finalizeStates: [String: FinalizeStateEvent] = [:]
     /// 「収録の話者」windowが一覧を読み直す合図
     var speakersRevision = 0
+    /// `notetaked ctl panel`でライブパネルを開く要求の回数。`openWindow`はSwiftUIのviewからしか呼べないため、
+    /// `openWindow`を持つviewがこの値の変化を見て開く
+    var livePanelOpenRequests = 0
     /// 現在の収録（`prefix`）が開始した時刻。自動区切りの期限計算の起点。
     private var recordingStartedAt: Date?
     /// `.start`を送ってから、daemonが`recording == true`と伝えるまでの間。この間にstatusが届いても
@@ -189,6 +192,39 @@ final class AppModel {
 
     func stopRecording() {
         serve.send(.stop)
+    }
+
+    /// `notetaked ctl`が送るローカルの通知を受け付け始める。命令の解釈はCoreの`AppControlCommand`が行う
+    func startListeningForControl() {
+        _ = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name(AppControlCommand.notificationName), object: nil, queue: .main
+        ) { [weak self] notification in
+            // Notificationは非Sendableなので、命令の文字列だけを取り出して渡す
+            let raw = notification.object as? String
+            MainActor.assumeIsolated {
+                self?.handleControl(raw: raw)
+            }
+        }
+    }
+
+    /// メニューの項目と同じ処理を、同じ有効無効の条件で行う。appは前面に出さない（`panel`だけは窓を開く）
+    private func handleControl(raw: String?) {
+        guard let command = AppControlCommand(notificationObject: raw) else {
+            ServeLog.write("control: 未知の命令を捨てた \(raw ?? "(文字列でない)")")
+            return
+        }
+        switch command {
+        case .start where recordingControls.canStart:
+            startRecording()
+        case .stop where recordingControls.canStop:
+            stopRecording()
+        case .rotate where recordingControls.canRotate:
+            rotateRecording()
+        case .panel:
+            livePanelOpenRequests += 1
+        default:
+            ServeLog.write("control: \(command.rawValue)は今の状態では受け付けない")
+        }
     }
 
     private func clearStartPending() {

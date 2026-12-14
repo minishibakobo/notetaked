@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         appModel.errors.checkLoginItem(register: true)
         appModel.ensureDaemon()
+        appModel.startListeningForControl()
     }
 
     /// daemonへの`quit`送信〜最大2秒の終了待ちはmainスレッドをブロックできないため、
@@ -28,8 +29,7 @@ struct NotetakeApp: App {
         MenuBarExtra {
             MenuContent(appModel: appDelegate.appModel)
         } label: {
-            Image(systemName: appDelegate.appModel.hasError ? "exclamationmark.triangle" : "waveform")
-                .accessibilityLabel("Notetake")
+            MenuBarLabel(appModel: appDelegate.appModel)
         }
         Settings {
             SettingsView(appModel: appDelegate.appModel)
@@ -44,5 +44,21 @@ struct NotetakeApp: App {
             SpeakersWindowView(appModel: appDelegate.appModel)
         }
         .defaultSize(width: 760, height: 480)
+    }
+}
+
+/// メニューバーのアイコン。メニューと違い常に存在するviewなので、`notetaked ctl panel`の要求を受けてライブパネルを開く。
+/// メニューの中身（`MenuContent`）は開くまで作られず、閉じていると要求を見られないため、ここで見る
+private struct MenuBarLabel: View {
+    let appModel: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: appModel.hasError ? "exclamationmark.triangle" : "waveform")
+            .accessibilityLabel("Notetake")
+            .onChange(of: appModel.livePanelOpenRequests) {
+                NSApp.activate()
+                openWindow(id: "live")
+            }
     }
 }

@@ -11,6 +11,11 @@ description: Notetake.app（メニューバーapp + daemon）を起動し、メ�
 - 起動（stderrを`/tmp/notetake-app.log`へ）: `scripts/launch.sh [logpath]` — 動いていれば「終了」してから起動し、`serve ready`まで待つ
 - 停止: `scripts/ntmenu.sh "終了"`
 
+## 収録の操作と状態の確認（フォーカスを取らない）
+- `scripts/ntctl.sh start|stop|rotate|panel` — ローカルの通知をappへ送る。appを前面に出さない（`panel`だけは窓を開く）
+- `scripts/ntctl.sh status` — 状態ファイルを読み、収録中か・prefix・sourceごとの状態を出す（appに触らない）
+- 収録の操作と状態の確認は`ntctl.sh`を使う。メニューの操作が要る時だけ`ntmenu.sh`（System Eventsで押すためappが前面に出る）
+
 ## メニューバーの操作
 - 項目一覧（状態行・「次の区切り」・`rotated`ログを含む）: `scripts/ntmenu.sh --list`
 - 収録中は、項目一覧にsourceごとの取り込みの状態（`マイク: 取り込み中`、`system音声: 再開待ち（理由）`など）が出る
