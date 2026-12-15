@@ -233,3 +233,27 @@ private let longSentence = "今朝は少し早く目が覚めたので、コー�
     #expect(FabricationGuard.accepts(output: "今日は晴れです", candidates: [candidate("えー今日は晴れです")], glossary: []))
     #expect(!FabricationGuard.accepts(output: "晴れです", candidates: [candidate("えー今日は晴れです")], glossary: []))
 }
+
+// 用語集の置き換えの元にする候補にも、Sの70%の長さの下限を効かせる
+
+private let halfHeardS = "じゃあこちらの時間は皆さんにお任せしますね。み耳参加してます。またなかったら振ってください。"
+private let halfHeardD = "じゃあこちらの時間は皆さんにお任せしますね"
+
+@Test func guardRejectsFirstHalfOnlyDictationEvenWhenGlossaryIsNotEmpty() {
+    let s = FusionCandidate(engine: .speech, text: halfHeardS, startMS: 0, endMS: 1_000)
+    let d = FusionCandidate(engine: .dictation, text: halfHeardD, startMS: 0, endMS: 1_000)
+    #expect(!FabricationGuard.accepts(output: "じゃあこちらの時間は皆さんにお任せしますね。", candidates: [s, d], glossary: ["bash"]))
+}
+
+@Test func guardAcceptsGlossaryReplacementOfSpeechTextThatShortensItBelowTheFloor() {
+    #expect(FabricationGuard.accepts(
+        output: "APIを使う", candidates: [candidate("えーぴーあいを使う")], glossary: ["API"]))
+}
+
+@Test func guardRejectsGlossaryReplacementBuiltOnAFirstHalfOnlyDictation() {
+    let s = FusionCandidate(
+        engine: .speech, text: "おおまちさんにお任せしますね。またなかったら振ってください。ほかの件もお願いします。",
+        startMS: 0, endMS: 1_000)
+    let d = FusionCandidate(engine: .dictation, text: "おおまちさんにお任せしますね", startMS: 0, endMS: 1_000)
+    #expect(!FabricationGuard.accepts(output: "大町さんにお任せしますね", candidates: [s, d], glossary: ["大町"]))
+}

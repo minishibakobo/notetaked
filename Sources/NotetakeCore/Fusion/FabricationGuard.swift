@@ -8,7 +8,7 @@ public enum FabricationGuard {
     /// 用語集の語はこの規則の根拠に使わない（候補に音の無い語だけで出力が埋まる作りすぎを通さないため）。
     /// 通らなくても、どれか1つの候補との文字単位の差分が「用語集の語への置き換え」だけなら通す
     /// （固有名詞の聞き違いを直すため）。用語集の語を無関係な場所に差し込む作りすぎは、
-    /// 置き換える相手が無い純粋な挿入になるので通さない。
+    /// 置き換える相手が無い純粋な挿入になるので通さない。置き換えの元にする候補は、長さがSの70%以上のものに限る。
     /// どちらの規則でも、数字の列は候補に同じ形で在るものだけ、長さは最長の候補textの1.3倍までを許す。
     /// さらに、話した内容が消えていないこと（削りすぎ検査）を追加の条件にする。出力が、どれか1つの候補（SまたはDのtext）を、
     /// 用語集の置換で説明できない削除をほぼせずに保っていなければ通さない（`isTrimmedTooMuch`）。
@@ -42,7 +42,12 @@ public enum FabricationGuard {
 
         let glossaryTerms = glossary.map(normalize).filter { !$0.isEmpty }
         guard !glossaryTerms.isEmpty else { return false }
-        return candidateTexts.contains { isGlossaryReplacement(of: $0, by: normalizedOutput, glossary: glossaryTerms) }
+        // 前半だけのような短い候補を置き換えの元にすると、通常の経路の下限を迂回して後半が落ちる。
+        // Sは自身が基準なので、Sの置き換えで出力が短くなる正しい直しはこれまでどおり通る。
+        return candidateTexts.contains {
+            $0.count * 100 >= floorBase * minOutputPercent
+                && isGlossaryReplacement(of: $0, by: normalizedOutput, glossary: glossaryTerms)
+        }
     }
 
     private static let maxCharacters = 2_000
