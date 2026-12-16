@@ -5,6 +5,7 @@ enum BenchEngineName: String, CaseIterable, Sendable {
     case sPrecise = "s-precise"
     case dictation
     case sBatch = "s-batch"
+    case sfOnDevice = "sf-ondevice"
 
     static func parse(_ list: String) throws -> [BenchEngineName] {
         let names = list.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
