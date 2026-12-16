@@ -97,8 +97,12 @@ public actor SystemLiveRecognizer: LiveRecognizer {
     /// SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
     public nonisolated let inputFormat: AVAudioFormat
 
-    public init(locale: Locale, origin: Date) async throws {
-        let transcriber = Self.makeTranscriber(locale: locale)
+    /// `reportingOptions`の既定は本番のライブと同じ。認識器の設定を比べる`bench`だけが変える
+    public init(
+        locale: Locale, origin: Date,
+        reportingOptions: Set<SpeechTranscriber.ReportingOption> = [.volatileResults, .fastResults]
+    ) async throws {
+        let transcriber = Self.makeTranscriber(locale: locale, reportingOptions: reportingOptions)
         guard
             let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [
                 transcriber
