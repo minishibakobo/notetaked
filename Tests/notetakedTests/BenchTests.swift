@@ -35,6 +35,14 @@ import Testing
         #expect(BenchRow.fileText(rows) == BenchRow.header + "\nvolatile\t1\t0\t1\t\tあ\nfinal\t2\t0\t1\t\tあ\n")
         #expect(BenchRow.fileText([]) == BenchRow.header + "\n")
     }
+
+    @Test func fastFeedMarkIsTheFirstLineBeforeTheHeader() {
+        let rows = [BenchRow(kind: .final, receivedMS: 2, startMS: 0, endMS: 1, text: "あ")]
+        #expect(
+            BenchRow.fileText(rows, fastFeed: true)
+                == "# feed=fast\n" + BenchRow.header + "\nfinal\t2\t0\t1\t\tあ\n")
+        #expect(BenchRow.fileText(rows, fastFeed: false) == BenchRow.fileText(rows))
+    }
 }
 
 @Suite struct BenchStopPolicyTests {

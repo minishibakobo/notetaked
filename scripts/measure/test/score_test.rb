@@ -255,6 +255,76 @@ class ScoreTest < Minitest::Test
     assert_nil r[:first_volatile_delay_ms]
   end
 
+  # ---- forced（打ち切りの後のfinish()で出た確定） ----
+
+  def test_forcedの行を含むtsvが読めて字に入る
+    r = eval_tsv("あいう",
+                 ["final", 1500, 0, 1000, "", "あ"],
+                 ["forced", 30_000, 1000, 3000, "", "いう"])
+    assert_equal 3, r[:hyp_chars]
+    assert_equal 0, r[:deletions]
+    assert_in_delta 0.0, r[:cer]
+  end
+
+  def test_forcedは時刻順の中でfinalとつながる
+    r = eval_tsv("あいう",
+                 ["forced", 30_000, 2000, 3000, "", "う"],
+                 ["final", 1500, 0, 1000, "", "あ"],
+                 ["final", 2500, 1000, 2000, "", "い"])
+    assert_in_delta 0.0, r[:cer]
+  end
+
+  def test_forcedはfinalの遅れに入らない
+    r = eval_tsv("あい",
+                 ["final", 1500, 0, 1000, "", "あ"],
+                 ["forced", 30_000, 1000, 2000, "", "い"])
+    assert_equal 1, r[:final_delay_ms][:count]
+    assert_equal 500, r[:final_delay_ms][:max]
+  end
+
+  def test_forcedは暫定の初回表示の遅れに入らない
+    r = eval_tsv("あい",
+                 ["volatile", 700, 1000, 1500, "", "x"],
+                 ["forced", 30_000, 1000, 2000, "", "い"])
+    assert_equal 0, r[:first_volatile_delay_ms][:count]
+  end
+
+  # ---- feed=fast ----
+
+  def test_シャープで始まる行は読み飛ばす
+    r = eval_tsv("あ", ["# 何かの注記"], %w[kind received_ms start_ms end_ms speaker text], ["final", 1500, 0, 1000, "", "あ"])
+    assert_in_delta 0.0, r[:cer]
+    assert_equal 500, r[:final_delay_ms][:max]
+  end
+
+  def test_feed_fastのtsvは遅れを出さない
+    r = eval_tsv("あ",
+                 ["# feed=fast"],
+                 %w[kind received_ms start_ms end_ms speaker text],
+                 ["volatile", 100, 0, 500, "", "x"],
+                 ["final", 1500, 0, 1000, "", "あ"])
+    assert_in_delta 0.0, r[:cer]
+    assert_nil r[:final_delay_ms]
+    assert_nil r[:first_volatile_delay_ms]
+    assert_equal "fast-feed", r[:delay_disabled]
+  end
+
+  def test_feed_fastでなければ遅れは有効
+    r = eval_tsv("あ", ["final", 1500, 0, 1000, "", "あ"])
+    assert_nil r[:delay_disabled]
+    refute_nil r[:final_delay_ms]
+  end
+
+  def test_CLIはfeed_fastのtsvで遅れは無効と1行出す
+    rows = tsv(["# feed=fast"], ["final", 1500, 0, 1000, "", "今日は晴れです"])
+    with_files("今日は晴れです\n", rows, "tsv") do |rp, hp|
+      out, err, st = run_cli("--ref", rp, "--hyp", hp)
+      assert st.success?, err
+      assert_equal 1, out.lines.count { |l| l.include?("遅れは無効（fast-feed）") }
+      refute_match(/final到着の遅れ/, out)
+      refute_match(/暫定の初回表示/, out)
+    end
+  end
   # ---- 話者 ----
 
   def test_ラベル名が違っても対応すれば話者誤りは0

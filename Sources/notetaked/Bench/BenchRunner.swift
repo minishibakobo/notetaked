@@ -116,13 +116,21 @@ enum BenchRunner {
                     }
                 }
             }
-            for lane in lanes { lane.recorder.beginFinishing() }
-            for lane in lanes {
-                do {
-                    try await lane.recognizer.finish()
-                } catch {
-                    FileHandle.standardError.write(
-                        Data("bench: \(lane.name.rawValue) finish failed: \(error)\n".utf8))
+            // laneごとに並行して閉じ、forcedの印もそのlaneの`finish()`の直前に立てる。
+            // 順に閉じると、先のlaneの待ち（最大5秒）の間に後のlaneへ自然に届いた確定がforcedになる
+            await withTaskGroup(of: Void.self) { group in
+                for lane in lanes {
+                    let recognizer = lane.recognizer
+                    let recorder = lane.recorder
+                    let name = lane.name.rawValue
+                    group.addTask {
+                        recorder.beginFinishing()
+                        do {
+                            try await recognizer.finish()
+                        } catch {
+                            FileHandle.standardError.write(Data("bench: \(name) finish failed: \(error)\n".utf8))
+                        }
+                    }
                 }
             }
             for lane in lanes {
@@ -143,7 +151,7 @@ enum BenchRunner {
         for lane in lanes {
             let rows = lane.recorder.snapshot
             let url = outDir.appendingPathComponent("\(lane.name.rawValue).tsv")
-            try BenchRow.fileText(rows).write(to: url, atomically: true, encoding: .utf8)
+            try BenchRow.fileText(rows, fastFeed: !realtime).write(to: url, atomically: true, encoding: .utf8)
             print(BenchSummary(rows: rows, audioEndMS: audioEndMS).line(engine: lane.name.rawValue))
         }
     }

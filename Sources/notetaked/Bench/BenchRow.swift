@@ -24,8 +24,11 @@ struct BenchRow: Sendable, Equatable {
         "\(kind.rawValue)\t\(receivedMS)\t\(startMS)\t\(endMS)\t\t\(Self.flatten(text))"
     }
 
-    static func fileText(_ rows: [BenchRow]) -> String {
-        ([header] + rows.map(\.line)).joined(separator: "\n") + "\n"
+    /// `--fast-feed`の記録は、到着が実時間でない印を先頭に置く。`score.rb`はこれがあると遅れを出さない
+    static let fastFeedMark = "# feed=fast"
+
+    static func fileText(_ rows: [BenchRow], fastFeed: Bool = false) -> String {
+        ((fastFeed ? [fastFeedMark] : []) + [header] + rows.map(\.line)).joined(separator: "\n") + "\n"
     }
 
     /// `\r\n`は1文字に束ねられるので、scalarごとに置き換えて区切りを残さない

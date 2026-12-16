@@ -46,7 +46,7 @@ ruby scripts/measure/score.rb --ref <正解.txt> --hyp <仮説.txt|仮説.tsv> [
 仮説は拡張子で見分ける。
 
 - `.txt`: 正解と同じ形式。
-- `.tsv`: 認識器の記録。タブ区切りで列は`kind`(`final`/`volatile`)、`received_ms`(流し始めからの到着ms)、`start_ms`、`end_ms`(音声上の範囲、区間先頭から)、`speaker`(空可)、`text`。見出し行(`kind`で始まる行)があってもよい。採点の文字は`final`の行だけを`start_ms`順につなぐ。
+- `.tsv`: 認識器の記録。タブ区切りで列は`kind`(`final`/`volatile`/`forced`)、`received_ms`(流し始めからの到着ms)、`start_ms`、`end_ms`(音声上の範囲、区間先頭から)、`speaker`(空可)、`text`。見出し行(`kind`で始まる行)があってもよい。`#`で始まる行は読み飛ばす。`forced`は入力を打ち切った後の`finish()`で出た確定で、認識した語なので採点の文字には`final`と一緒に入れる(除くと欠けに数えてしまう)。文字は`final`と`forced`の行を`start_ms`順につなぐ。遅れの統計(下の2項目)には`forced`を入れない(終了処理の時刻で、発話中の遅れではないため)。先頭の`# feed=fast`は、到着を待たずに流した記録(`notetaked bench --fast-feed`)の印。この印があると遅れは出さず(JSONでは2項目が`null`、`delay_disabled`が`"fast-feed"`)、標準出力に「遅れは無効（fast-feed）」と1行出す。
 
 ### 正規化
 
@@ -62,7 +62,7 @@ NFKCにしてから、空白(`\p{Z}`と`\s`)・句読点(`\p{P}`)・記号(`\p{S
 | 置換 | `substitutions` | 別の字になった数 |
 | CER | `cer` | (欠け+余分+置換)/ref字数。ref字数が0なら出さない |
 | 10字以上の欠けの塊 | `long_gap_blocks` / `long_gap_chars` | 連続した欠けのうち10字以上のものの数と字数。ライブの欠けは塊で起きるため別に出す |
-| finalの遅れ | `final_delay_ms` | `.tsv`の時だけ。各finalの`received_ms - end_ms`の中央値・p90(最近順位法)・最大 |
+| finalの遅れ | `final_delay_ms` | `.tsv`の時だけ(`forced`と`# feed=fast`は除く)。各finalの`received_ms - end_ms`の中央値・p90(最近順位法)・最大 |
 | 暫定の初回表示の遅れ | `first_volatile_delay_ms` | `.tsv`の時だけ。各finalの範囲に重なり、かつそのfinalの到着以前に届いた最初のvolatile(到着が早いもの)の`received_ms - start_ms`の中央値・最大・件数。重なるvolatileが無いfinalは数えない |
 | 話者誤り率 | `speaker_error_rate` | 正解と仮説の両方に話者がある時だけ。後述 |
 

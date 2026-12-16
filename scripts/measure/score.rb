@@ -49,17 +49,22 @@ module Measure
       end
     end
 
+    # bench --fast-feedのtsvは先頭に`# feed=fast`を持つ。到着が実時間でないので遅れの値にならない
+    def self.fast_feed?(text)
+      strip_bom(text).each_line.any? { |l| l.chomp == "# feed=fast" }
+    end
+
     def self.parse_tsv(text)
       rows = []
       strip_bom(text).each_line.with_index do |raw, i|
         line = raw.chomp
-        next if line.strip.empty?
+        next if line.strip.empty? || line.start_with?("#")
 
         cols = line.split("\t", 6)
         next if cols[0] == TSV_COLUMNS[0] && cols[1] == TSV_COLUMNS[1]
 
         # 読めない行の値は、取り違えた本文が混じりうるのでエラー文に入れない。
-        unless cols.size >= 5 && %w[final volatile].include?(cols[0])
+        unless cols.size >= 5 && %w[final volatile forced].include?(cols[0])
           raise Error, "tsvの#{i + 1}行目を読めない (列数#{cols.size})"
         end
 
@@ -192,10 +197,13 @@ module Measure
     def self.evaluate(ref_text, hyp_text, hyp_format:)
       ref_chars = chars_of(parse_utterances(ref_text))
       rows = nil
+      delay_disabled = nil
       hyp_chars =
         if hyp_format == :tsv
           rows = parse_tsv(hyp_text)
-          finals = rows.select { |r| r.kind == "final" }.sort_by { |r| [r.start_ms, r.end_ms, r.index] }
+          delay_disabled = "fast-feed" if fast_feed?(hyp_text)
+          # forcedも認識した語なので字には入れる（除くと欠けに数える）。遅れの統計にだけ入れない
+          finals = rows.select { |r| %w[final forced].include?(r.kind) }.sort_by { |r| [r.start_ms, r.end_ms, r.index] }
           chars_of(finals.map { |r| Utterance.new(r.speaker, r.text) })
         else
           chars_of(parse_utterances(hyp_text))
@@ -228,8 +236,9 @@ module Measure
         cer: ref_chars.empty? ? nil : (d + i + s).to_f / ref_chars.size,
         long_gap_blocks: blocks.size,
         long_gap_chars: blocks.sum,
-        final_delay_ms: rows && final_delay(rows),
-        first_volatile_delay_ms: rows && first_volatile_delay(rows),
+        final_delay_ms: (final_delay(rows) if rows && !delay_disabled),
+        first_volatile_delay_ms: (first_volatile_delay(rows) if rows && !delay_disabled),
+        delay_disabled: delay_disabled,
         speaker_error_rate: speaker_error_rate(pairs),
         speaker_judged_chars: pairs.size
       }
@@ -253,6 +262,7 @@ module Measure
       if (v = r[:first_volatile_delay_ms])
         lines << "暫定の初回表示の遅れms(到着-start) 中央値#{fmt(v[:median], 1)}  最大#{fmt(v[:max])}  件数#{v[:count]}"
       end
+      lines << "遅れは無効（#{r[:delay_disabled]}）" if r[:delay_disabled]
       lines << "話者誤り率 #{fmt(r[:speaker_error_rate], 4)}  (判定した文字#{r[:speaker_judged_chars]})"
       lines.join("\n")
     end
