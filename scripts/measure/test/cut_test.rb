@@ -127,6 +127,13 @@ class CutTest < Minitest::Test
     assert_raises(Measure::Cut::Error) { Measure::Cut.cut(@dir, "mic", 0, 0.001, @out) }
   end
 
+  def test_1行目がstateで2行目がanchorのmetaでも_anchorのmsを出す
+    write_source([0.0] * 32)
+    File.write(File.join(@dir, "mic.meta.jsonl"),
+               %({"ms":1,"state":"retrying","t":"state"}\n{"ms":#{ANCHOR_MS},"sample":0,"t":"anchor"}\n))
+    assert_equal ANCHOR_MS + 1, Measure::Cut.cut(@dir, "mic", 0.001, 0.0005, @out)
+  end
+
   def test_metaが無ければエラー
     write_source([0.0] * 32)
     File.delete(File.join(@dir, "mic.meta.jsonl"))

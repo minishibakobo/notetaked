@@ -50,17 +50,21 @@ module Measure
     def self.read_anchor(meta_path)
       raise Error, "metaが無い: #{meta_path}" unless File.file?(meta_path)
 
-      line = File.open(meta_path, &:gets)
-      raise Error, "metaが空: #{meta_path}" if line.nil?
+      # 実データでは1行目がstate(retrying等)で、anchorは後の行にある。最初のanchorを使う。
+      anchor = nil
+      File.foreach(meta_path) do |line|
+        record = JSON.parse(line)
+        next unless record.is_a?(Hash) && record["t"] == "anchor"
 
-      anchor = JSON.parse(line)
-      unless anchor.is_a?(Hash) && anchor["t"] == "anchor" && anchor["ms"].is_a?(Numeric)
-        raise Error, "metaの1行目がanchorでない: #{meta_path}"
+        anchor = record
+        break
       end
+      raise Error, "metaにanchorが無い: #{meta_path}" if anchor.nil?
+      raise Error, "metaのanchorにmsが無い: #{meta_path}" unless anchor["ms"].is_a?(Numeric)
 
       [anchor["ms"], anchor["sample"] || 0]
     rescue JSON::ParserError => e
-      raise Error, "metaの1行目を読めない: #{e.message[0, 60]}"
+      raise Error, "metaを読めない: #{e.message[0, 60]}"
     end
 
     # 32767倍の対称な丸め。-1.0が-32768にならないので、符号を反転しても飽和しない。

@@ -34,7 +34,7 @@ ruby scripts/measure/cut.rb <収録dir> <source> <開始秒> <長さ秒> <出力
 ```
 
 - `<収録dir>/<source>.pcm`(16kHz・float32・mono・ヘッダなし・little endian)から区間を切り、16kHz・16bit PCM・monoのWAVで書く。±1を超える値は飽和させる(32767倍で丸める。-1.0は-32767)。
-- `<source>.meta.jsonl`の1行目`{"t":"anchor","ms":...,"sample":0}`から、切った区間の先頭のepoch msを標準出力に1行で出す。`timed.jsonl`の時刻と突き合わせるのに使う。
+- `<source>.meta.jsonl`の最初の`{"t":"anchor","ms":...,"sample":0}`の行から、切った区間の先頭のepoch msを標準出力に1行で出す。1行目が`state`(retrying等)でも、anchorが2行目以降にあればそれを使う。anchorが1行も無ければ失敗する。`timed.jsonl`の時刻と突き合わせるのに使う。
 - 開始が終端以降なら失敗する(終了コード1)。区間が終端をまたぐ時は、あるぶんだけ書いて標準エラーに知らせる。
 
 ## score.rb
