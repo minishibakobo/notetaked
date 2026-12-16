@@ -11,3 +11,4 @@ Apps/*/Info.plist
 .agents/
 .claude/skills/mac-app/scripts/.audioin
 .claude/settings.local.json
+scripts/measure/babble/

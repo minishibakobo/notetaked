@@ -72,6 +72,56 @@ NFKCにしてから、空白(`\p{Z}`と`\s`)・句読点(`\p{P}`)・記号(`\p{S
 
 編集で一致した文字ごとに(正解の話者, 仮説の話者)を数える。正解の話者ごとに、最も多く重なった仮説の話者へ貪欲に写す(同じ仮説の話者へは2人以上写さない)。写像と違う仮説の話者になった文字の割合が誤り率。ラベル名が違っても、対応が取れていれば0になる。仮説の話者が少なくて写せない正解の話者の文字は、すべて誤りに数える。欠けた文字・余分な文字・置換された文字は、話者の判定に使わない。
 
+## 人手なしの物差し（合成音声を劣化させる）
+
+userの書き起こしなしで、絶対の誤り率を測る。正解の文が分かる合成音声を、残響・距離・雑音・内蔵マイクの帯域で劣化させ、認識器に流して採点する。合成音声そのままでは実音声の欠けが出ないため、劣化の段階を振って、実収録の抜粋で見えた欠けが再現される段階を探す。外部からの取得は無く、標準のmacOSとAccelerate・AVFoundationだけで動く。`say`は必ず`-o`で、音は鳴らさない。
+
+```
+scripts/measure/make-synthetic.sh [出力dir]     # 素材と劣化版を作る
+scripts/measure/run-synthetic.sh [出力dir]      # 認識器へ流して採点し、scores.tsvを作る
+swift scripts/measure/degrade.swift --self-test # 純計算の確認
+```
+
+出力dirの既定は`.superpowers/sdd/2026-12-16-measure/synthetic/`（git管理外）。
+
+### degrade.swift
+
+```
+swift scripts/measure/degrade.swift <in.wav> <out.wav> --rt60 <秒> --distance-db <dB> --noise <none|babble|fan> --snr <dB> [--seed N] [--laptop]
+```
+
+次の順に処理し、16kHz・16bit・monoのWAVで書く。
+
+1. 入力を16kHz monoで読む。
+2. 残響: 直接音1本と、RT60で-60dBになる指数減衰の白色雑音の尾（長さはRT60の1.2倍）を畳み込む。`--rt60 0`なら残響なし。尾のエネルギーは距離0dBで直接音の-6dB。
+3. 距離: `--distance-db`だけ直接音を尾に対して下げ、全体の音量も同じだけ下げる。
+4. 雑音: `fan`は低域寄りの定常雑音、`babble`は無関係な5人の声を重ねたもの。声の区間のRMSに対して`--snr`で混ぜる。`babble/*.wav`が無ければ`say -o`で作って置く。この環境の日本語の声は同じ音声しか出さないため、声の高さ・話速・再標本化で5人に変える。
+5. `--laptop`: 100Hz以下と7kHz以上を落とす（内蔵マイクの帯域）。
+6. ±1でクリップする。
+
+同じ`--seed`なら同じ出力になる。`--self-test`は残響の減衰（-60dB）・畳み込み・SNR（±0.5dB）・帯域・クリップ・WAVの読み書きを確かめ、`ruby scripts/measure/test/run.rb`から呼ばれる。
+
+### 素材と段階
+
+素材は`docs/eval/read-aloud/ref.txt`の本文（`#`行と空行を除く）。
+
+- `read-kyoko`: Kyokoで全文を読む。正解は`read-kyoko.ref.txt`（本文の行そのまま）。
+- `meeting4`: 各行を4人（A〜D）へ順に割り当て、行の間に0.3〜1.2秒（seed固定）の間を入れる。正解は`meeting4.ref.txt`（`[A] 文`形式）と、話者区間の`meeting4.rttm`。声の名前はKyoko・Eddy・Flo・Reedだが、同じ音声しか出ないため、話者ごとに声の高さ・話速・再標本化の比を変えている。
+
+各素材に`<素材>__<段階>.wav`を作る。
+
+| 段階 | rt60 | distance | 雑音 | snr | laptop |
+|---|---|---|---|---|---|
+| clean | - | - | - | - | - |
+| near | 0.3 | 0 | fan | 25 | あり |
+| room | 0.6 | 6 | fan | 15 | あり |
+| far | 0.6 | 14 | babble | 10 | あり |
+| far-hard | 0.9 | 20 | babble | 5 | あり |
+
+### run-synthetic.sh
+
+各`<素材>__<段階>.wav`を`.build/release/notetaked bench`で、`s-fast,s-precise`（実時間）と`s-batch`（`--fast-feed`）へ流し、`score.rb --json`で正解に対して採点する。直列に流す。結果は`<dir>/scores.tsv`（列: 素材 段階 engine CER 欠け 余分 置換 長い欠けの字数 確定の遅れ中央値 初回表示中央値。値が無い所は`-`。`s-batch`は`--fast-feed`なので遅れの2列が`-`）。benchの生の記録は`<dir>/runs/`に残る。話者の採点は、benchが話者を出さないため今はしない（話者分離を入れる時に`meeting4.rttm`を使う）。
+
 ## 限界
 
 - 漢数字と算用数字の揺れ(`三人`と`3人`)は直さない。直すと別の誤りを隠すため。揺れは置換として数える。
