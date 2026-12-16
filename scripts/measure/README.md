@@ -63,7 +63,7 @@ NFKCにしてから、空白(`\p{Z}`と`\s`)・句読点(`\p{P}`)・記号(`\p{S
 | CER | `cer` | (欠け+余分+置換)/ref字数。ref字数が0なら出さない |
 | 10字以上の欠けの塊 | `long_gap_blocks` / `long_gap_chars` | 連続した欠けのうち10字以上のものの数と字数。ライブの欠けは塊で起きるため別に出す |
 | finalの遅れ | `final_delay_ms` | `.tsv`の時だけ(`forced`と`# feed=fast`は除く)。各finalの`received_ms - end_ms`の中央値・p90(最近順位法)・最大 |
-| 暫定の初回表示の遅れ | `first_volatile_delay_ms` | `.tsv`の時だけ。各finalの範囲に重なり、かつそのfinalの到着以前に届いた最初のvolatile(到着が早いもの)の`received_ms - start_ms`の中央値・最大・件数。重なるvolatileが無いfinalは数えない |
+| 暫定の初回表示の遅れ | `first_volatile_delay_ms` | `.tsv`の時だけ。各finalについて、そのfinalの到着以前に届き、かつ`end_ms > final.start_ms`を満たすvolatileのうち最も早く届いたものを選び、`received_ms - final.start_ms`の中央値・最大・件数。該当するvolatileが無いfinalは数えない |
 | 話者誤り率 | `speaker_error_rate` | 正解と仮説の両方に話者がある時だけ。後述 |
 
 編集距離は文字単位のDPで、バックトレースの引き分けでは欠けを最優先し、次に一致・置換、最後に余分を選ぶ。欠けの内側の字が仮説の隣の字と偶然同じでも欠けが割れないようにするため(D/I/Sの合計は変わらない)。2000字×2000字まで数秒で終わる。

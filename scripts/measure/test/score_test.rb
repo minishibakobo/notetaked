@@ -218,15 +218,15 @@ class ScoreTest < Minitest::Test
                  ["final", 3200, 2000, 3000, "", "あ"],
                  ["volatile", 9000, 9000, 9500, "", "x"])
     v = r[:first_volatile_delay_ms]
-    assert_in_delta 450, v[:median]
-    assert_equal 500, v[:max]
+    assert_in_delta 550, v[:median]
+    assert_equal 700, v[:max]
     assert_equal 2, v[:count]
   end
 
-  def test_重ならないvolatileは遅れに数えない
+  def test_finalの始まりより前の音だけの暫定は遅れに数えない
     r = eval_tsv("あ",
-                 ["volatile", 400, 5000, 5500, "", "x"],
-                 ["final", 1500, 0, 1000, "", "あ"])
+                 ["volatile", 400, 0, 500, "", "x"],
+                 ["final", 2100, 1000, 2000, "", "あ"])
     assert_nil r[:first_volatile_delay_ms][:median]
     assert_equal 0, r[:first_volatile_delay_ms][:count]
   end
@@ -239,7 +239,7 @@ class ScoreTest < Minitest::Test
                  ["final", 3200, 2000, 3000, "", "あ"])
     v = r[:first_volatile_delay_ms]
     assert_equal 1, v[:count]
-    assert_equal 500, v[:max]
+    assert_equal 700, v[:max]
   end
 
   def test_finalと同時に届いたvolatileは数える
@@ -247,6 +247,16 @@ class ScoreTest < Minitest::Test
                  ["volatile", 1500, 0, 500, "", "x"],
                  ["final", 1500, 0, 1000, "", "あ"])
     assert_equal 1, r[:first_volatile_delay_ms][:count]
+  end
+
+  def test_前の発話の暫定を拾わず_finalの始まりの音が最初に出た時刻で測る
+    r = eval_tsv("あ",
+                 ["volatile", 19_316, 0, 19_300, "", "x"],
+                 ["volatile", 20_325, 18_720, 20_300, "", "x"],
+                 ["final", 35_679, 18_720, 35_280, "", "あ"])
+    v = r[:first_volatile_delay_ms]
+    assert_equal 1, v[:count]
+    assert_equal 596, v[:max]
   end
 
   def test_txtの仮説には遅れが無い

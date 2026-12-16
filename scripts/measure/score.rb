@@ -164,14 +164,14 @@ module Measure
       { median: median(d), p90: percentile(d, 90), max: d.max, count: d.size }
     end
 
+    # finalの始まりより後の音声をすでに含む暫定(end_ms > start_ms)のうち、最も早く届いたものを使う。
+    # 前の発話の暫定は範囲が次のfinalの始まりにかかるので、その暫定自身の始まりから測ると過大になる。
     def self.first_volatile_delay(rows)
       volatiles = rows.select { |r| r.kind == "volatile" }.sort_by { |r| [r.received_ms, r.index] }
       d = rows.select { |r| r.kind == "final" }.filter_map do |f|
         # finalより後に届いた暫定は「初回表示」ではないので数えない。
-        v = volatiles.find do |x|
-          x.received_ms <= f.received_ms && x.start_ms < f.end_ms && f.start_ms < x.end_ms
-        end
-        v && (v.received_ms - v.start_ms)
+        v = volatiles.find { |x| x.received_ms <= f.received_ms && x.end_ms > f.start_ms }
+        v && (v.received_ms - f.start_ms)
       end
       { median: median(d), max: d.max, count: d.size }
     end
