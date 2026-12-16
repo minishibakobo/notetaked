@@ -227,6 +227,19 @@ private func revision(
     #expect(r.utterances[0].l1Text == "ろーまじ")
 }
 
+@Test func keptRevisionWithoutTextLeavesTheSentenceAndAKeptRevisionNeverReplacesIt() throws {
+    let id = UUID()
+    var r = Reconciler()
+    r.apply(seg(id: id, device: "mac1", start: 0, end: 1000, text: "元の文"))
+    r.apply(.revision(RevisionRecord(segment: id, layer: .L3, text: nil, kept: "rejected")))
+    #expect(r.utterances[0].text == "元の文")
+    #expect(r.utterances[0].l1Text == nil)
+    r.apply(.revision(RevisionRecord(segment: id, layer: .L3, text: "別の文", kept: "rejected", keptDetail: "live")))
+    #expect(r.utterances[0].text == "元の文")
+    let line = try NDJSON.encode(Record.revision(RevisionRecord(segment: id, layer: .L3, text: nil, kept: "rejected")))
+    #expect(!line.contains("\"text\""))
+}
+
 @Test func keptRevisionWithSameTextLeavesNoMark() {
     let id = UUID()
     var r = Reconciler()

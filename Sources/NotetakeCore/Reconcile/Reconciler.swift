@@ -85,15 +85,21 @@ public struct Reconciler: Sendable {
 
     // MARK: - revision
 
-    /// 発話の文を差し替える。対象が無い改訂・L1の改訂・空の文は捨てる。
+    /// 発話の文を差し替える。対象が無い改訂・L1の改訂・文の無い（または空の）改訂は捨てる。
+    /// 合成を不採用にした改訂（`kept`あり）は文を差し替えない。古い収録は不採用の代わりにライブの文（`kept_detail: live`）を
+    /// 持つが、それを使わず一段目の文のまま表示する。
     /// 文が元のL1の文へ戻る改訂では`l1Text`を外し、印が残らないようにする
     private mutating func applyRevision(_ revision: RevisionRecord) -> [Utterance] {
         guard revision.layer != .L1 else { return [] }
-        guard !revision.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         guard let i = utterances.firstIndex(where: { $0.sources.contains(revision.segment) }) else { return [] }
+        if revision.kept != nil {
+            utterances[i].layer = revision.layer
+            return [utterances[i]]
+        }
+        guard let text = revision.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let original = utterances[i].l1Text ?? utterances[i].text
-        utterances[i].l1Text = revision.text == original ? nil : original
-        utterances[i].text = revision.text
+        utterances[i].l1Text = text == original ? nil : original
+        utterances[i].text = text
         utterances[i].layer = revision.layer
         return [utterances[i]]
     }

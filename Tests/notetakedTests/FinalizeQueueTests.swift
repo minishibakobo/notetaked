@@ -616,7 +616,7 @@ private func stageOneChild(_ harness: Harness) -> @Sendable (String, Int, Int?, 
         return nil
     }
     #expect(revisions.map(\.kept) == ["unavailable", "unavailable"])
-    #expect(revisions.map(\.text) == ["一人目", "二人目"])
+    #expect(revisions.map(\.text) == [nil, nil])
     #expect(try text(SessionFiles.finalURL(prefix: "p1", directory: harness.output)).contains("一人目"))
 }
 

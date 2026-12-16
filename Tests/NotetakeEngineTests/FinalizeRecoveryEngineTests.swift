@@ -849,7 +849,7 @@ final class FinalizeRecoveryEngineTests: XCTestCase {
         XCTAssertEqual(started.all, [1])
     }
 
-    func testStageTwoRunnerFallsBackToTheLiveSentenceWhenTheFusionIsKept() async throws {
+    func testStageTwoRunnerKeepsTheBatchSentenceWhenTheFusionIsKept() async throws {
         let prefix = try await record()
         let target = finalizer(fakeEngines())
         try await target.finalize(prefix: prefix, speakers: nil, progress: noProgress)
@@ -866,11 +866,12 @@ final class FinalizeRecoveryEngineTests: XCTestCase {
             if case .revision(let revision) = record, revision.layer == .L3 { return revision }
             return nil
         }
-        XCTAssertEqual(revisions.map(\.text), ["いち", "に"], "一括認識の文（一つ目・二つ目）ではなく、ライブの文")
         XCTAssertEqual(revisions.map(\.kept), ["rejected", "rejected"])
-        XCTAssertEqual(revisions.map(\.keptDetail), ["live", "live"])
+        XCTAssertEqual(revisions.map(\.text), [nil, nil], "不採用の改訂は文を持たない")
+        XCTAssertEqual(revisions.map(\.keptDetail), [nil, nil])
         let final = try text(prefix, "final.md")
-        XCTAssertTrue(final.contains("いち") && !final.contains("一つ目"))
+        XCTAssertTrue(final.contains("一つ目") && final.contains("二つ目"), "一括認識の文のまま")
+        XCTAssertFalse(final.contains("いち"), "ライブの文へは倒さない")
     }
 
     func testStageTwoRunnerDoesNothingAndCallsNoCallbackWhenNoLineRemains() async throws {

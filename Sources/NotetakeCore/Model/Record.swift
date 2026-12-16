@@ -116,13 +116,14 @@ public struct SpeakerMergeRecord: Codable, Sendable, Equatable {
 public struct RevisionRecord: Codable, Sendable, Equatable {
     public var segment: UUID
     public var layer: Layer
-    public var text: String
+    /// 差し替える文。収録後の二段目で合成を不採用にした改訂はnil（一段目の文のまま）
+    public var text: String?
     /// 合成が土台にした候補。`speech` / `dictation` / `mixed`。合成を不採用にした改訂ではnil
     public var basis: String?
     /// 合成を不採用にしてL1の文を残した理由。`unavailable` / `failed` / `rejected` / `dropped` / `skipped`。
     /// case名だけで、可変長の説明は`keptDetail`に分ける（読み手が`kept == "failed"`で判定できるように）
     public var kept: String?
-    /// `kept`の補足。`failed`のmodelの説明だけが持つ
+    /// `kept`の補足。`failed`のmodelの説明が持つ。古い収録の`live`（不採用の代わりにライブの文を使った印）は読むだけで、もう書かない
     public var keptDetail: String?
 
     enum CodingKeys: String, CodingKey {
@@ -135,7 +136,7 @@ public struct RevisionRecord: Codable, Sendable, Equatable {
     }
 
     public init(
-        segment: UUID, layer: Layer, text: String, basis: String? = nil, kept: String? = nil,
+        segment: UUID, layer: Layer, text: String?, basis: String? = nil, kept: String? = nil,
         keptDetail: String? = nil
     ) {
         self.segment = segment

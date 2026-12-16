@@ -15,7 +15,7 @@ struct Eval: AsyncParsableCommand {
         commandName: "eval",
         abstract: "Measure character error rate and time to first text per layer",
         discussion: """
-            出力は1fixtureにつき `live-L0` `live-L1` `live-L2` `batch-L3-stage1` `batch-L3` `batch-L3-live` の6行。
+            出力は1fixtureにつき `live-L0` `live-L1` `live-L2` `batch-L3-stage1` `batch-L3` の5行。
             タブ区切りで `<fixture>\\t<layer>\\t<cer>\\t<firstTextMS>\\t<finalLagMS>\\t<emptyRefVolatileCount>`。
             `live-L0`: 最初の空でない暫定文（L0）が届くまでのms（firstTextMS）。cerは文を持たないので `-`。
             emptyRefVolatileCountは、正解が空のfixtureに届いた空でない暫定文の数（`live-L0`の行だけ。正解が空でなければ `-`）。
@@ -28,8 +28,7 @@ struct Eval: AsyncParsableCommand {
             firstTextMS / finalLagMSは、合成の最初 / 最後の結果が届くまでのms（それぞれ流し始め / 音声の終わりから）。
             `batch-L3-stage1`: 収録後の2系統の一括認識（合成なし）の文のCER。
             `batch-L3`: そこへ二段目の合成をした文のCER。
-            `batch-L3-live`: 本番の二段目と同じ規則（`LiveAwareStageTwo`）で、同じ音声を流したライブ（L1 / L2）の発話ごとの文を反映した文のCER。
-            `batch-L3`の合成が不採用の発話のうち、時刻が1対1・多対1で対応するライブの文がある発話を、その文へ倒す。
+            `batch-L3`の合成が不採用の発話は、一括認識の文のまま（ライブの文へは倒さない）。
             batchの時間の2列は `-`。
             `--repeat N`（N > 1）は、同じ測定をN回繰り返し、fixtureと層ごとに平均・最小・最大を出す。
             タブ区切りで `<fixture>\\t<layer>\\t<回数>\\t<cer平均>\\t<cer最小>\\t<cer最大>\\t<firstTextMSの平均・最小・最大の3列>\\t<finalLagMSの平均・最小・最大の3列>\\t<暫定文の数の平均>`。
@@ -187,15 +186,14 @@ struct Eval: AsyncParsableCommand {
                     samples: samples, locale: selectedLocale, glossary: glossaryTerms, model: model)
                 FileHandle.standardError.write(Data("eval: \(name) batch\(tag)\n".utf8))
                 let batch = try await EvalAudio.runBatch(
-                    samples: samples, locale: selectedLocale, glossary: glossaryTerms, model: model,
-                    live: live.utterances)
+                    samples: samples, locale: selectedLocale, glossary: glossaryTerms, model: model)
                 runs.append(Self.rows(name: name, reference: reference, live: live, batch: batch))
             }
         }
         return runs
     }
 
-    /// 1回の測定（live + batch）の6行
+    /// 1回の測定（live + batch）の5行
     @available(macOS 26, iOS 26, *)
     static func rows(name: String, reference: String, live: EvalAudio.LiveResult, batch: EvalAudio.BatchResult) -> [EvalRow] {
         func cer(_ text: String) -> Double { CharacterErrorRate.compute(reference: reference, hypothesis: text) }
@@ -213,8 +211,6 @@ struct Eval: AsyncParsableCommand {
             EvalRow(
                 fixture: name, layer: "batch-L3-stage1", cer: cer(batch.stageOneText), firstTextMS: nil, finalLagMS: nil),
             EvalRow(fixture: name, layer: "batch-L3", cer: cer(batch.stageTwoText), firstTextMS: nil, finalLagMS: nil),
-            EvalRow(
-                fixture: name, layer: "batch-L3-live", cer: cer(batch.stageTwoLiveText), firstTextMS: nil, finalLagMS: nil),
         ]
     }
     #endif

@@ -32,22 +32,16 @@ public enum StageTwoRunner {
         let texts = StageTwoPlan.finalTexts(records: records)
         let run = FinalizedRuns.latestRun(in: records, device: info.device)
         await started(run)
-        // 合成が不採用なら、一括認識の文の代わりに対応するライブの文をL3の文にする。
-        // ライブの文を合成の副候補にも足す案は、tech-termsのL3をライブの水準まで悪化させた（docs/eval/2026-12-14-quality-gaps.md）ので採らない
-        let live = StageTwoPlan.liveMatches(records: records).mapValues(\.text)
+        // 合成が不採用の行は、一括認識の文のまま残す。ライブの文へ倒す案は、ライブが`.fastResults`で欠けた文を
+        // 最終へ持ち込み、ライブの文を合成の副候補へ足す案はtech-termsのL3をライブの水準まで悪化させた
+        // （docs/eval/2026-12-14-quality-gaps.md）ので、どちらも採らない
         let outcomes = try await StageTwoFusion.run(
             candidatesURL: candidatesURL, fusion: fusion, glossary: glossary(),
             only: Set(lines.map(\.utterance).filter { texts[$0] != nil }),
-            startTimes: StageTwoPlan.finalStarts(records: records), keptFallbacks: live, timeout: timeout,
-            progress: progress)
-        // ライブの1文が複数の確定版にまたがる時は、不採用の行だけ、ライブのL1の文を行の境界で切り分けて倒す（行ごとに独立）
-        // （切り分けは合成の結果が出揃ってから決まるので、合成の文脈には使わない）
-        let slices = StageTwoPlan.liveSlices(
-            records: records, eligible: Set(outcomes.filter { $0.value.usesLiveFallback }.keys))
+            startTimes: StageTwoPlan.finalStarts(records: records), timeout: timeout, progress: progress)
         let revisions = remaining.compactMap { line in
             outcomes[line.utterance]?.revisionRecord(
-                segment: line.utterance, l1Text: texts[line.utterance] ?? line.primary.text, layer: .L3,
-                liveFallback: live[line.utterance] ?? slices[line.utterance])
+                segment: line.utterance, l1Text: texts[line.utterance] ?? line.primary.text, layer: .L3)
         }
         try await archive.applyRevisions(revisions, prefix: prefix, in: directory)
         return Report(revisionCount: revisions.count, run: run)
