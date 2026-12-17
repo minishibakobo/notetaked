@@ -238,9 +238,9 @@ Mac appを`make install-app`で入れ直し、実機のMacで確かめた。**�
 
 ## 次にやること
 
-1. **Macのライブの確定S（2026-12-17）を実収録で確かめる**: 実装・`make verify`・最終reviewまで済み、実機では未確認。`make install-app`の後の普段の会議で、L1の欠け（`scripts/measure/union.rb`でL1とL3を比べる）、降格のlog（`serve.log`の「確定S」）、停止・区切りの最後の発話が残ることを見る。根拠の計測は実収録の抜粋10本で、欠け率が速報S 4.8%・確定S 1.7%（`scripts/measure/README.md`）
+1. **Macのライブの確定S（2026-12-17）を実収録で確かめる**: 実装・`make verify`・最終reviewまで済み、実機では未確認。`make install-app`の後の普段の会議で、L1の欠け（L3と比べる。`scripts/measure/union.rb`は`notetaked bench`のtsvを読むので、`timed.jsonl`のL1・L3をtsvへ変える小さなscriptが要る。まだ無い）、降格のlog（`serve.log`の「確定S」）、停止・区切りの最後の発話が残ることを見る。根拠の計測は実収録の抜粋10本で、欠け率が速報S 4.8%・確定S 1.7%（`scripts/measure/README.md`）
 
-1. **iPhone / Watchを入れ直せる時**: `docs/ios-watch.md`に従って入れ、上の「実機で未確認」を順に確かめる。入れ直すにはXcodeへのアカウントログインが要る（userは当面しない決定）
+1. **iPhone / Watch**（issue #29。ライブは速報Sの高速表示に特化し、DとL2を外す方針。2026-12-17にuserが決定）: `docs/ios-watch.md`に従って入れ、上の「実機で未確認」を順に確かめる。入れ直すにはXcodeへのアカウントログインが要る（userは当面しない決定）
 2. **userが画面の前にいる時**: 設定Windowの用語集（入力・保存・次の収録への反映。userが後回しにした）と、実マイク・system音声のライブの3層、静かな部屋でのL0の抑制を確かめる。Macの版を入れ替える時は、userの収録中でない時に了承を得て`make install-app`
 3. **userの日頃の利用から**: 話者分離の過分割・過統合、合成の誤選択、再ログイン後の自動起動の問い合わせを受ける。Watchの電池・中断・連続録音は`docs/ios-watch.md`
 4. **Web版の構想**（issueは未作成、設計もspecも無い）: Googleログイン必須、データはGoogle Driveを正（ローカルはバッファ）、認可はGoogle OAuthでkeychain等の秘匿保存は使わずログインの都度取得、フロントはPicoRuby:wasmで完結、許可するアカウント（任意のGoogleか特定のWorkspaceドメインか）はサーバー起動時の設定で固定。まず、トークンをメモリ上のみで扱うOAuth（Authorization Code + PKCE等）、PicoRuby wasmからのHTTPS / fetch、Drive REST APIのscopeを調査する
