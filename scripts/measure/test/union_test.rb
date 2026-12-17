@@ -82,6 +82,13 @@ class UnionTest < Minitest::Test
     assert_equal P + Q, r[:union].join
   end
 
+  def test_先頭_途中_末尾の3か所の余分がそれぞれ正しい位置へ入る
+    r = build({ "a" => P + Q, "b" => X + P + Y + Q + Z })
+    assert_equal X + P + Y + Q + Z, r[:union].join
+    assert_equal 15, r[:engines]["b"][:own_chars]
+    assert_equal 15, r[:engines]["a"][:missing_chars]
+  end
+
   def test_pivotの指定で土台が変わる
     r = build({ "a" => P + Q + X + Y + Z, "b" => P + Q + Y + Z + W }, pivot: "b")
     assert_equal 5, r[:engines]["a"][:own_chars]
