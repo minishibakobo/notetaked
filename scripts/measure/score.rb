@@ -194,6 +194,12 @@ module Measure
       wrong.to_f / pairs.size
     end
 
+    # forcedも認識した語なので字には入れる（除くと欠けに数える）。遅れの統計にだけ入れない
+    def self.tsv_chars(rows)
+      finals = rows.select { |r| %w[final forced].include?(r.kind) }.sort_by { |r| [r.start_ms, r.end_ms, r.index] }
+      chars_of(finals.map { |r| Utterance.new(r.speaker, r.text) })
+    end
+
     def self.evaluate(ref_text, hyp_text, hyp_format:)
       ref_chars = chars_of(parse_utterances(ref_text))
       rows = nil
@@ -202,9 +208,7 @@ module Measure
         if hyp_format == :tsv
           rows = parse_tsv(hyp_text)
           delay_disabled = "fast-feed" if fast_feed?(hyp_text)
-          # forcedも認識した語なので字には入れる（除くと欠けに数える）。遅れの統計にだけ入れない
-          finals = rows.select { |r| %w[final forced].include?(r.kind) }.sort_by { |r| [r.start_ms, r.end_ms, r.index] }
-          chars_of(finals.map { |r| Utterance.new(r.speaker, r.text) })
+          tsv_chars(rows)
         else
           chars_of(parse_utterances(hyp_text))
         end
