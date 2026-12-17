@@ -110,7 +110,9 @@ final class WatchRelayCoordinator {
                         prefix: prefix, source: .watch, platform: .watchos, owner: chunk.owner,
                         deviceID: chunk.device, deviceName: chunk.deviceName,
                         input: InputDevice(name: "Apple Watch", uid: chunk.device, spatial: false),
-                        locale: MobileLiveSessionFactory.locale, mode: mode, direction: nil)
+                        locale: MobileLiveSessionFactory.locale, mode: mode,
+                        // 小片が実時間より速く届くので、遅れの判定が成り立たない。確定Sは足さない
+                        precise: false, direction: nil)
                     let events = liveSession.events
                     Task { @MainActor in
                         for await event in events { box.value?.handleLive(event) }

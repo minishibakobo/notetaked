@@ -248,7 +248,8 @@ final class MobileModel {
             liveSession = try await liveSessions.open(
                 prefix: prefix, source: .mic, owner: settings.ownerName, deviceID: settings.deviceID,
                 deviceName: settings.deviceName, input: input, locale: MobileLiveSessionFactory.locale, mode: liveMode,
-                direction: direction)
+                // 確定Sを足した3本の同時実行の負荷を、iPhoneの実機で確かめていないため足さない（実機確認が済むまで）
+                precise: false, direction: direction)
         } catch {
             openMicRecordings.closed(prefix)
             throw error

@@ -48,7 +48,7 @@ final class MobileStyleSessionSpeechTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("mobile-speech-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let samples = try fixtureSamples("plain")
-        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: Glossary(), mode: .dual)
+        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: Glossary(), mode: .dual, precise: false)
         let prefix = "2026-12-11_153045-iphone"
         let pipeline = try makeSingleLaneSession(
             prefix: prefix, outputDirectory: root.appendingPathComponent("Documents"),

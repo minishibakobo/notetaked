@@ -14,6 +14,8 @@ actor ScriptedRecognizer: LiveRecognizer {
     var finishError: Error?
     var startError: Error?
     var finishDelay: Duration?
+    /// `finish()`が結果のstreamを閉じる前に流す最後の確定（本物の認識器が、finishで残りを確定するのと同じ）
+    var lastFinal: (text: String, startMS: Int64, endMS: Int64)?
 
     init(format: AVAudioFormat = ScriptedRecognizer.format) {
         inputFormat = format
@@ -41,6 +43,7 @@ actor ScriptedRecognizer: LiveRecognizer {
     func finish() async throws {
         if let finishDelay { try await Task.sleep(for: finishDelay) }
         finished = true
+        if let lastFinal { emit(lastFinal.text, lastFinal.startMS, lastFinal.endMS, final: true) }
         continuation?.finish()
         if let finishError { throw finishError }
     }
@@ -53,6 +56,7 @@ actor ScriptedRecognizer: LiveRecognizer {
     func setFinishError(_ error: Error) { finishError = error }
     func setStartError(_ error: Error) { startError = error }
     func setFinishDelay(_ delay: Duration) { finishDelay = delay }
+    func setLastFinal(_ text: String, _ start: Int64, _ end: Int64) { lastFinal = (text, start, end) }
 
     /// finish / cancelの前に結果のstreamだけが終わる（認識が途中で死ぬ）
     func endStream() { continuation?.finish() }
@@ -107,24 +111,31 @@ final class DualLiveRecognizerTests: XCTestCase {
         let transcriber: DualLiveRecognizer
         let speech: ScriptedRecognizer
         let dictation: ScriptedRecognizer?
+        let precise: ScriptedRecognizer?
         let clock: TestClock
         let collector: OutputCollector
     }
 
     private func makeRig(
-        dual: Bool, prepare: (ScriptedRecognizer, ScriptedRecognizer?) async -> Void = { _, _ in }
+        dual: Bool, precise: Bool = false,
+        prepare: (ScriptedRecognizer, ScriptedRecognizer?) async -> Void = { _, _ in },
+        preparePrecise: (ScriptedRecognizer?) async -> Void = { _ in }
     ) async throws -> Rig {
         let speech = ScriptedRecognizer()
         let dictation = dual ? ScriptedRecognizer() : nil
+        let preciseRecognizer = precise ? ScriptedRecognizer() : nil
         await prepare(speech, dictation)
+        await preparePrecise(preciseRecognizer)
         let clock = TestClock()
         let transcriber = DualLiveRecognizer(
-            speech: speech, dictation: dictation, inputFormat: ScriptedRecognizer.format,
-            tickMS: 10, nowMS: { clock.now })
+            speech: speech, dictation: dictation, precise: preciseRecognizer,
+            inputFormat: ScriptedRecognizer.format, tickMS: 10, nowMS: { clock.now })
         let collector = OutputCollector()
         let stream = try await transcriber.start()
         Task { await collector.run(stream) }
-        return Rig(transcriber: transcriber, speech: speech, dictation: dictation, clock: clock, collector: collector)
+        return Rig(
+            transcriber: transcriber, speech: speech, dictation: dictation, precise: preciseRecognizer, clock: clock,
+            collector: collector)
     }
 
     /// `AudioLevel.dbfs`が測れない形式（float32 / int16以外）の小片
@@ -573,5 +584,236 @@ final class DualLiveRecognizerTests: XCTestCase {
         XCTAssertTrue(speechCancelled)
         XCTAssertEqual(dictationCancelled, true)
         XCTAssertEqual(readies.count, 1)
+    }
+
+    // MARK: 確定S（precise）
+
+    func testFeedsSameAudioToAllThree() async throws {
+        let rig = try await makeRig(dual: true, precise: true)
+
+        await rig.transcriber.feed(Self.makeBuffer(frames: 1_600), at: 0)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 1_600), at: 1_600)
+
+        let speechFrames = await rig.speech.fedFrames
+        let dictationFrames = await rig.dictation?.fedFrames
+        let preciseFrames = await rig.precise?.fedFrames
+        XCTAssertEqual(speechFrames, 3_200)
+        XCTAssertEqual(dictationFrames, 3_200)
+        XCTAssertEqual(preciseFrames, 3_200)
+        try await rig.transcriber.finish()
+    }
+
+    func testPreciseStartFailureFallsBackToFastAsPrimary() async throws {
+        struct Boom: Error {}
+        let rig = try await makeRig(dual: false, precise: true, preparePrecise: { await $0?.setStartError(Boom()) })
+
+        let active = await rig.transcriber.activePrecise()
+        XCTAssertFalse(active)
+        let preciseCancelled = await rig.precise?.cancelled
+        XCTAssertEqual(preciseCancelled, true, "始め損ねた確定Sは後始末する")
+        let logged = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .log = $0 { true } else { false } }
+        }
+        XCTAssertTrue(logged)
+        let logs = await rig.collector.logs
+        XCTAssertEqual(logs.count, 1)
+
+        await rig.speech.emit("速報の確定", 0, 1_000, final: true)
+        let promoted = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .primary = $0 { true } else { false } }
+        }
+        XCTAssertTrue(promoted, "速報Sの確定がL1になる")
+        try await rig.transcriber.finish()
+    }
+
+    func testFastFinalWaitsInTheQueueWhilePreciseIsActive() async throws {
+        let rig = try await makeRig(dual: false, precise: true)
+
+        await rig.speech.emit("速報の確定", 0, 1_000, final: true)
+        let shown = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+
+        XCTAssertTrue(shown)
+        let volatile = await rig.collector.volatileTexts
+        let primaries = await rig.collector.primaryCount
+        XCTAssertEqual(volatile, ["速報の確定"])
+        XCTAssertEqual(primaries, 0)
+        try await rig.transcriber.finish()
+    }
+
+    func testPreciseStreamEndDemotes() async throws {
+        let rig = try await makeRig(dual: false, precise: true)
+        await rig.speech.emit("並びの速報", 0, 1_000, final: true)
+        _ = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+
+        await rig.precise?.endStream()
+
+        let promoted = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .primary = $0 { true } else { false } }
+        }
+        XCTAssertTrue(promoted, "並びの速報の確定がL1として出る")
+        let active = await rig.transcriber.activePrecise()
+        XCTAssertFalse(active)
+        let logged = await rig.collector.logs
+        XCTAssertEqual(logged.count, 1)
+        let errors = await rig.collector.errors
+        XCTAssertTrue(errors.isEmpty, "確定Sだけが死んでもエラーにしない")
+
+        await rig.speech.emit("降格後の速報", 2_000, 3_000, final: true)
+        let direct = await rig.collector.waitUntil { outputs in
+            outputs.filter { if case .primary = $0 { true } else { false } }.count == 2
+        }
+        XCTAssertTrue(direct, "降格後は速報の確定がそのままL1")
+        try await rig.transcriber.finish()
+    }
+
+    func testPreciseSilenceForTwentyFiveSecondsDemotes() async throws {
+        let rig = try await makeRig(dual: false, precise: true)
+        rig.clock.advance(toMS: 0)
+        await rig.speech.emit("覆われない速報", 0, 1_000, final: true)
+        _ = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+
+        rig.clock.advance(toMS: 24_000)
+        try await Task.sleep(for: .milliseconds(100))
+        let at24 = await rig.transcriber.activePrecise()
+        XCTAssertTrue(at24, "24秒では降格しない")
+
+        rig.clock.advance(toMS: 25_000)
+        let demoted = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .primary = $0 { true } else { false } }
+        }
+        XCTAssertTrue(demoted)
+        let at25 = await rig.transcriber.activePrecise()
+        XCTAssertFalse(at25)
+        let preciseCancelled = await rig.precise?.cancelled
+        XCTAssertEqual(preciseCancelled, true)
+        try await rig.transcriber.finish()
+    }
+
+    /// 確定Sの結果を、時計を進めながら1件ずつ処理させる。確定の結果ごとにL1が1件出るので、それで処理の完了を待つ
+    private func emitPreciseFinals(
+        rig: Rig, atMS times: [Int64], resultEndMS: Int64, alreadyProcessed: Int = 0,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        for (index, time) in times.enumerated() {
+            rig.clock.advance(toMS: time)
+            await rig.precise?.emit("確定\(time)", 0, resultEndMS, final: true)
+            let expected = alreadyProcessed + index + 1
+            let processed = await rig.collector.waitUntil { outputs in
+                outputs.filter { if case .primary = $0 { true } else { false } }.count == expected
+            }
+            XCTAssertTrue(processed, "確定\(time)が処理されない", file: file, line: line)
+        }
+    }
+
+    func testPreciseLagDemotesWithItsOwnThreshold() async throws {
+        let rig = try await makeRig(dual: false, precise: true)
+        // 流した音声は60秒。確定Sの結果は末尾から21秒遅れた位置のまま、30秒かけて届き続ける
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000), at: 16_000 * 59)
+
+        await emitPreciseFinals(rig: rig, atMS: [0, 10_000, 20_000], resultEndMS: 39_000)
+        let before = await rig.transcriber.activePrecise()
+        XCTAssertTrue(before)
+        await emitPreciseFinals(rig: rig, atMS: [30_000], resultEndMS: 39_000, alreadyProcessed: 3)
+
+        let logged = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .log = $0 { true } else { false } }
+        }
+        XCTAssertTrue(logged)
+        let after = await rig.transcriber.activePrecise()
+        XCTAssertFalse(after)
+        let cancelled = await rig.precise?.cancelled
+        XCTAssertEqual(cancelled, true)
+        try await rig.transcriber.finish()
+    }
+
+    func testPreciseLagOfFifteenSecondsDoesNotDemote() async throws {
+        let rig = try await makeRig(dual: false, precise: true)
+        await rig.transcriber.feed(Self.makeBuffer(frames: 16_000), at: 16_000 * 59)
+
+        // Dの閾値（10秒）なら降格する遅れ。確定Sの閾値（20秒）では降格しない
+        await emitPreciseFinals(rig: rig, atMS: [0, 10_000, 20_000, 30_000, 40_000], resultEndMS: 45_000)
+
+        let active = await rig.transcriber.activePrecise()
+        XCTAssertTrue(active)
+        let logs = await rig.collector.logs
+        XCTAssertTrue(logs.isEmpty)
+        try await rig.transcriber.finish()
+    }
+
+    func testFinishDrainsPrecise() async throws {
+        let rig = try await makeRig(
+            dual: true, precise: true, preparePrecise: { await $0?.setLastFinal("最後の確定", 0, 1_500) })
+        await rig.speech.emit("速報の確定", 0, 1_000, final: true)
+        _ = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+
+        try await rig.transcriber.finish()
+
+        let ended = await rig.collector.waitUntilEnded()
+        XCTAssertTrue(ended)
+        let readies = await rig.collector.readies
+        XCTAssertEqual(readies.map(\.primary.text), ["最後の確定"])
+        let primaries = await rig.collector.primaryCount
+        XCTAssertEqual(primaries, 1, "確定Sに覆われた速報の確定はL1にならない")
+        let preciseFinished = await rig.precise?.finished
+        XCTAssertEqual(preciseFinished, true)
+    }
+
+    func testFinishAfterPreciseDemotionStillReleasesQueuedFastOnce() async throws {
+        let rig = try await makeRig(dual: true, precise: true)
+        await rig.speech.emit("並びの速報", 0, 1_000, final: true)
+        _ = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+        await rig.precise?.endStream()
+        _ = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .primary = $0 { true } else { false } }
+        }
+
+        try await rig.transcriber.finish()
+
+        let ended = await rig.collector.waitUntilEnded()
+        XCTAssertTrue(ended)
+        let readies = await rig.collector.readies
+        XCTAssertEqual(readies.map(\.primary.text), ["並びの速報"])
+    }
+
+    func testDictationVolatileReturnsToTheDisplayAfterPreciseDemotion() async throws {
+        let rig = try await makeRig(dual: true, precise: true)
+        await rig.precise?.endStream()
+        _ = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .log = $0 { true } else { false } }
+        }
+
+        await rig.dictation?.emit("Dの暫定", 0, 500, final: false)
+
+        let shown = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+        XCTAssertTrue(shown)
+        let volatile = await rig.collector.volatileTexts
+        XCTAssertEqual(volatile, ["Dの暫定"])
+        try await rig.transcriber.finish()
+    }
+
+    func testWithoutPreciseBehavesAsBefore() async throws {
+        let rig = try await makeRig(dual: true)
+
+        await rig.speech.emit("速報がそのままL1", 0, 1_000, final: true)
+
+        let promoted = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .primary = $0 { true } else { false } }
+        }
+        XCTAssertTrue(promoted)
+        let active = await rig.transcriber.activePrecise()
+        XCTAssertFalse(active)
+        try await rig.transcriber.finish()
     }
 }

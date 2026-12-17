@@ -78,7 +78,7 @@ final class SourceLaneTailSpeechTests: XCTestCase {
 
     private func makeLane(source: Source, inputDevice: InputDevice) async throws -> (lane: SourceLane, pcmURL: URL) {
         let pcmURL = CaptureSessionPaths.pcmURL(sessionDirectory: directory, source: source)
-        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: Glossary(), mode: .dual)
+        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: Glossary(), mode: .dual, precise: false)
         let lane = try SourceLane(
             configuration: .init(
                 source: source, captureDirectory: directory, inputDevice: inputDevice,

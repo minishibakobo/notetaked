@@ -136,7 +136,7 @@ enum EvalAudio {
     static func runLive(samples: [Float], locale: Locale, glossary: Glossary, model: FusionModel?) async throws
         -> LiveResult
     {
-        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: .dual)
+        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: .dual, precise: true)
         let converter = try AudioConverter(from: PCMBuffer.captureFormat(), to: transcriber.inputFormat)
         let outputs = try await transcriber.start()
         let fusion = FusionService(model: { model })

@@ -109,7 +109,7 @@ struct SystemServeLiveFactory: ServeLiveFactory {
     ) async throws -> any ServeLiveLanes {
         var lanes: [SourceLane] = []
         for (source, ownerFor) in sourceOption.sources {
-            let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: mode)
+            let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: mode, precise: true)
             lanes.append(
                 try SourceLane(
                     configuration: .init(

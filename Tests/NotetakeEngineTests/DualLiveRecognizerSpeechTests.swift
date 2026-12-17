@@ -53,7 +53,7 @@ final class DualLiveRecognizerSpeechTests: XCTestCase {
     }
 
     private func run(fixture: String, mode: DualLiveRecognizer.Mode) async throws -> (OutputCollector, TimeInterval) {
-        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: Glossary(), mode: mode)
+        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: Glossary(), mode: mode, precise: false)
         let collector = OutputCollector()
         let stream = try await transcriber.start()
         let consumer = Task { await collector.run(stream) }

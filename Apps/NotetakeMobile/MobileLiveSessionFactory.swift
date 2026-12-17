@@ -42,13 +42,13 @@ final class MobileLiveSessionFactory: Sendable {
     /// （設定の`glossary.json` + ownerの名前 + 過去の収録の`speakers.json`の話者名）。読めない用語集は空として続ける
     func open(
         prefix: String, source: Source, platform: Platform = .ios, owner: String, deviceID: String, deviceName: String, input: InputDevice,
-        locale: Locale, mode: DualLiveRecognizer.Mode,
+        locale: Locale, mode: DualLiveRecognizer.Mode, precise: Bool,
         direction: (@Sendable (Int64, Int64) async -> Direction?)?
     ) async throws -> LiveRecordingSession {
         let glossary = GlossaryBuilder.load(
             glossaryURL: GlossaryStore.defaultURL, owner: owner, outputDirectory: MobileRecordingStore.documentsDirectory()
         ) { Diag.log("glossary: \($0)") }
-        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: mode)
+        let transcriber = try await DualLiveRecognizer(locale: locale, glossary: glossary, mode: mode, precise: precise)
         let captureDirectory = MobileRecordingStore.captureDirectory(prefix: prefix)
         let lane = try SourceLane(
             configuration: .init(
