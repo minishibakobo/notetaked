@@ -47,8 +47,8 @@
 
 | 層 | 内容 |
 |---|---|
-| L0 | 暫定。`SpeechTranscriber`の`.fastResults`の暫定結果と、`DictationTranscriber`の暫定結果。最初の文字までが約0.5〜1.7秒（小さい声のquiet-voiceが約1.7秒。改修前は約11.5秒）。暫定文の時間範囲に重なる小片の音量（`AudioLevel.dbfs`）の最大が-70 dBFS以下なら出さない（`LiveLayerState.volatile`。音量を測れない時は出す。一度出した発話は静かになっても消さない。L1・合成の入力・Dの副候補は変えない） |
-| L1 | 確定。`SpeechTranscriber`の確定。時刻の正は`audioTimeRange` |
+| L0 | 暫定。Macは速報S（`SpeechTranscriber`の`.fastResults`）の確定の並びと暫定（確定Sに覆われた所から並びを外す。確定Sが動いている間はDの暫定を出さない）。iPhone・Watch・降格後は`SpeechTranscriber`の`.fastResults`の暫定結果と、`DictationTranscriber`の暫定結果。最初の文字までが約0.5〜1.7秒（小さい声のquiet-voiceが約1.7秒。改修前は約11.5秒）。暫定文の時間範囲に重なる小片の音量（`AudioLevel.dbfs`）の最大が-70 dBFS以下なら出さない（`LiveLayerState.volatile`。音量を測れない時は出す。一度出した発話は静かになっても消さない。L1・合成の入力・Dの副候補は変えない） |
+| L1 | 確定。Macは確定S（`SpeechTranscriber`の`[.volatileResults]`、`.fastResults`なし）の確定で、速報Sより約4.6秒（最大約11秒）遅れて出る。確定Sが始められない・終わる・20秒以上の遅れが30秒続く・速報の確定を25秒覆わない時は、その収録の間は速報Sの確定へ降格する（一方通行、logにだけ出る）。iPhone・Watchは速報Sの確定（実機で負荷を確かめていないので今のまま）。時刻の正は`audioTimeRange` |
 | L2 | 端末上のLLM（Foundation Models、`.permissiveContentTransformations`）がS・Dの候補と用語集と直前の確定発話（合成後の文、最大5件）から作る合成。`FabricationGuard`（作りすぎ・削りすぎ検査）で不採用ならL1のまま。LLMの待ち行列は端末ごとに1本・直列・未処理の上限3（超えたら古いものから諦めL1）。mic収録の要求を優先する |
 | L3 | 収録後の確定。一段目は生音声全体の2系統の認識と話者分離（合成なし）、二段目はその候補の合成。MacもiPhoneも、停止・区切りの後に始まる。二段目の候補は`<prefix>.candidates.jsonl`。二段目の合成が採用されない行は、一括認識（一段目）の文のまま残す（下） |
 
@@ -238,7 +238,7 @@ Mac appを`make install-app`で入れ直し、実機のMacで確かめた。**�
 
 ## 次にやること
 
-急ぎのものは無い。
+1. **Macのライブの確定S（2026-12-17）を実収録で確かめる**: 実装・`make verify`・最終reviewまで済み、実機では未確認。`make install-app`の後の普段の会議で、L1の欠け（`scripts/measure/union.rb`でL1とL3を比べる）、降格のlog（`serve.log`の「確定S」）、停止・区切りの最後の発話が残ることを見る。根拠の計測は実収録の抜粋10本で、欠け率が速報S 4.8%・確定S 1.7%（`scripts/measure/README.md`）
 
 1. **iPhone / Watchを入れ直せる時**: `docs/ios-watch.md`に従って入れ、上の「実機で未確認」を順に確かめる。入れ直すにはXcodeへのアカウントログインが要る（userは当面しない決定）
 2. **userが画面の前にいる時**: 設定Windowの用語集（入力・保存・次の収録への反映。userが後回しにした）と、実マイク・system音声のライブの3層、静かな部屋でのL0の抑制を確かめる。Macの版を入れ替える時は、userの収録中でない時に了承を得て`make install-app`
