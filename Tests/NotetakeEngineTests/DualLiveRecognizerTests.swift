@@ -816,4 +816,59 @@ final class DualLiveRecognizerTests: XCTestCase {
         XCTAssertFalse(active)
         try await rig.transcriber.finish()
     }
+
+    /// 並びに速報の確定を1件置いた状態にする
+    private func queueFast(_ rig: Rig) async {
+        await rig.speech.emit("並びの速報", 0, 1_000, final: true)
+        _ = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .volatile = $0 { true } else { false } }
+        }
+    }
+
+    func testFinishWhenPreciseClosesWithoutFinalReleasesQueuedFastOnce() async throws {
+        let rig = try await makeRig(dual: true, precise: true)
+        await queueFast(rig)
+
+        try await rig.transcriber.finish()
+
+        let ended = await rig.collector.waitUntilEnded()
+        XCTAssertTrue(ended)
+        let primaries = await rig.collector.primaryCount
+        let readies = await rig.collector.readies
+        XCTAssertEqual(primaries, 1, "確定Sが覆わなかった速報の確定はL1になる")
+        XCTAssertEqual(readies.map(\.primary.text), ["並びの速報"])
+    }
+
+    func testFinishWhenPreciseFinishThrowsReleasesQueuedFastOnce() async throws {
+        struct Boom: Error {}
+        let rig = try await makeRig(dual: true, precise: true, preparePrecise: { await $0?.setFinishError(Boom()) })
+        await queueFast(rig)
+
+        try await rig.transcriber.finish()
+
+        let ended = await rig.collector.waitUntilEnded()
+        XCTAssertTrue(ended)
+        let primaries = await rig.collector.primaryCount
+        let readies = await rig.collector.readies
+        XCTAssertEqual(primaries, 1)
+        XCTAssertEqual(readies.map(\.primary.text), ["並びの速報"])
+    }
+
+    func testFinishAfterPreciseCoveredEverythingAddsNoExtraPrimary() async throws {
+        let rig = try await makeRig(dual: true, precise: true)
+        await queueFast(rig)
+        await rig.precise?.emit("確定", 0, 1_200, final: true)
+        _ = await rig.collector.waitUntil { outputs in
+            outputs.contains { if case .primary = $0 { true } else { false } }
+        }
+
+        try await rig.transcriber.finish()
+
+        let ended = await rig.collector.waitUntilEnded()
+        XCTAssertTrue(ended)
+        let primaries = await rig.collector.primaryCount
+        let readies = await rig.collector.readies
+        XCTAssertEqual(primaries, 1)
+        XCTAssertEqual(readies.map(\.primary.text), ["確定"])
+    }
 }

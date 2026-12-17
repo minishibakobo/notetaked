@@ -229,6 +229,12 @@ public actor DualLiveRecognizer {
             emit([.log("確定Sの終了に失敗した: \(error)")])
         }
         for consumer in consumers { await consumer.value }
+        // 確定Sが最後の確定を出せなかった（失敗・打ち切り）時、並びの速報の確定をL1として落とさない。
+        // 確定Sが覆い終えていれば並びは空で、何も出ない
+        if self.precise != nil {
+            self.precise = nil
+            emit(state.preciseLost(nowMS: nowMS()))
+        }
         closeOutput()
         if let speechError { throw speechError }
     }
