@@ -69,7 +69,7 @@ public actor DualLiveRecognizer {
         self.nowMS = nowMS
         self.pendingLogs = initialLogs
         // Dが無ければ組が増えないので、待たずにcandidatesReadyを出す
-        self.state = LiveLayerState(primaryWaitMS: dictation == nil ? 0 : 4_000)
+        self.state = LiveLayerState(primaryWaitMS: dictation == nil ? 0 : 4_000, precise: false)
     }
 
     /// Sだけで認識している状態か。`.dual`で始めても、Dが使えない・遅れて降格した後は`.single`
@@ -190,7 +190,7 @@ public actor DualLiveRecognizer {
 
     private func receiveSpeech(_ piece: TranscriptPiece) async {
         let now = nowMS()
-        emit(state.speech(piece, nowMS: now, levels: levels))
+        emit(state.fast(piece, nowMS: now, levels: levels))
         if speechJudge.observe(fedEndMS: fedEndMS, resultEndMS: piece.endMS, nowMS: now) {
             await degrade(reason: "Sの認識が音声から\(speechJudge.thresholdMS / 1000)秒以上遅れた状態が\(speechJudge.holdMS / 1000)秒続いた")
         }

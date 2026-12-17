@@ -27,18 +27,18 @@ final class LiveLayerStateTests: XCTestCase {
         }
     }
 
-    func testSpeechVolatileBecomesL0() {
+    func testFastVolatileBecomesL0() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
 
-        let outputs = state.speech(piece("こんに", 0, 500, final: false), nowMS: 0, levels: ChunkLevels())
+        let outputs = state.fast(piece("こんに", 0, 500, final: false), nowMS: 0, levels: ChunkLevels())
 
         XCTAssertEqual(volatileTexts(outputs), ["こんに"])
     }
 
-    func testSpeechFinalBecomesPrimaryWithSpeechEngine() {
+    func testFastFinalBecomesPrimaryWithSpeechEngine() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
 
-        let outputs = state.speech(piece("こんにちは", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels())
+        let outputs = state.fast(piece("こんにちは", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels())
 
         guard case .primary(_, let candidate, _) = outputs.first else { return XCTFail("primaryが先頭に出る: \(outputs)") }
         XCTAssertEqual(candidate.engine, .speech)
@@ -49,16 +49,16 @@ final class LiveLayerStateTests: XCTestCase {
     func testNewerVolatileOfEitherEngineIsShown() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
 
-        let fromSpeech = state.speech(piece("あ", 0, 300, final: false), nowMS: 0, levels: ChunkLevels())
+        let fromFast = state.fast(piece("あ", 0, 300, final: false), nowMS: 0, levels: ChunkLevels())
         let fromDictation = state.dictation(piece("あい", 0, 400, final: false), nowMS: 10, levels: ChunkLevels())
 
-        XCTAssertEqual(volatileTexts(fromSpeech), ["あ"])
+        XCTAssertEqual(volatileTexts(fromFast), ["あ"])
         XCTAssertEqual(volatileTexts(fromDictation), ["あい"])
     }
 
     func testDictationVolatileEndingBeforeFinalizedRangeDoesNotRewindDisplay() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
-        _ = state.speech(piece("今日は晴れ", 0, 3_000, final: true), nowMS: 0, levels: ChunkLevels())
+        _ = state.fast(piece("今日は晴れ", 0, 3_000, final: true), nowMS: 0, levels: ChunkLevels())
 
         let stale = state.dictation(piece("今日は", 0, 2_000, final: false), nowMS: 10, levels: ChunkLevels())
         let ahead = state.dictation(piece("今日は晴れです", 0, 3_500, final: false), nowMS: 20, levels: ChunkLevels())
@@ -69,7 +69,7 @@ final class LiveLayerStateTests: XCTestCase {
 
     func testPrimaryWaitsForOverlappingDictationFinalThenReadyOnce() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
-        _ = state.speech(piece("今日は晴れ", 0, 3_000, final: true), nowMS: 0, levels: ChunkLevels())
+        _ = state.fast(piece("今日は晴れ", 0, 3_000, final: true), nowMS: 0, levels: ChunkLevels())
 
         let outputs = state.dictation(piece("きょうは晴れ", 100, 3_100, final: true), nowMS: 2_000, levels: ChunkLevels())
         let later = state.tick(nowMS: 9_000)
@@ -81,7 +81,7 @@ final class LiveLayerStateTests: XCTestCase {
 
     func testPrimaryWithoutDictationIsReadyWithEmptySecondariesAfterWait() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
-        _ = state.speech(piece("無言の相手", 0, 3_000, final: true), nowMS: 0, levels: ChunkLevels())
+        _ = state.fast(piece("無言の相手", 0, 3_000, final: true), nowMS: 0, levels: ChunkLevels())
 
         XCTAssertEqual(readies(state.tick(nowMS: 3_999)).count, 0)
         let ready = readies(state.tick(nowMS: 4_000))
@@ -93,7 +93,7 @@ final class LiveLayerStateTests: XCTestCase {
     func testPrimaryUsesDictationVolatileWhenFinalNeverComes() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
         _ = state.dictation(piece("きょうは", 0, 2_500, final: false), nowMS: 0, levels: ChunkLevels())
-        _ = state.speech(piece("今日は", 0, 3_000, final: true), nowMS: 100, levels: ChunkLevels())
+        _ = state.fast(piece("今日は", 0, 3_000, final: true), nowMS: 100, levels: ChunkLevels())
 
         let ready = readies(state.tick(nowMS: 4_100))
 
@@ -102,8 +102,8 @@ final class LiveLayerStateTests: XCTestCase {
 
     func testDrainReleasesEveryPendingPrimaryExactlyOnce() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
-        _ = state.speech(piece("一つ目", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels())
-        _ = state.speech(piece("二つ目", 2_000, 3_000, final: true), nowMS: 100, levels: ChunkLevels())
+        _ = state.fast(piece("一つ目", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels())
+        _ = state.fast(piece("二つ目", 2_000, 3_000, final: true), nowMS: 100, levels: ChunkLevels())
 
         let drained = readies(state.drain())
 
@@ -115,10 +115,10 @@ final class LiveLayerStateTests: XCTestCase {
         var state = LiveLayerState(primaryWaitMS: 4_000)
         let silent = levels([-120, -120, LiveLayerState.silenceFloorDBFS])
 
-        let fromSpeech = state.speech(piece("幻", 0, 3_000, final: false), nowMS: 0, levels: silent)
+        let fromFast = state.fast(piece("幻", 0, 3_000, final: false), nowMS: 0, levels: silent)
         let fromDictation = state.dictation(piece("幻", 0, 3_000, final: false), nowMS: 10, levels: silent)
 
-        XCTAssertEqual(volatileTexts(fromSpeech), [])
+        XCTAssertEqual(volatileTexts(fromFast), [])
         XCTAssertEqual(volatileTexts(fromDictation), [])
     }
 
@@ -126,7 +126,7 @@ final class LiveLayerStateTests: XCTestCase {
         var state = LiveLayerState(primaryWaitMS: 4_000)
         let voiced = levels([-120, -42, -120])
 
-        let outputs = state.speech(piece("声", 0, 3_000, final: false), nowMS: 0, levels: voiced)
+        let outputs = state.fast(piece("声", 0, 3_000, final: false), nowMS: 0, levels: voiced)
 
         XCTAssertEqual(volatileTexts(outputs), ["声"])
     }
@@ -134,28 +134,28 @@ final class LiveLayerStateTests: XCTestCase {
     func testVolatileIsShownWhenThereIsNoLevelForTheSpan() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
 
-        let outputs = state.speech(piece("音量なし", 0, 1_000, final: false), nowMS: 0, levels: ChunkLevels())
+        let outputs = state.fast(piece("音量なし", 0, 1_000, final: false), nowMS: 0, levels: ChunkLevels())
 
         XCTAssertEqual(volatileTexts(outputs), ["音量なし"])
     }
 
     func testShownVolatileIsNotRetractedWhenTheUtteranceGoesQuiet() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
-        _ = state.speech(piece("話し", 0, 1_000, final: false), nowMS: 0, levels: levels([-40]))
+        _ = state.fast(piece("話し", 0, 1_000, final: false), nowMS: 0, levels: levels([-40]))
 
         let quiet = levels([-40, -120, -120])
-        let grown = state.speech(piece("話しています", 0, 3_000, final: false), nowMS: 10, levels: quiet)
+        let grown = state.fast(piece("話しています", 0, 3_000, final: false), nowMS: 10, levels: quiet)
 
         XCTAssertEqual(volatileTexts(grown), ["話しています"])
     }
 
     func testHysteresisEndsAtFinalSoNextSilentUtteranceIsHidden() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
-        _ = state.speech(piece("話し", 0, 1_000, final: false), nowMS: 0, levels: levels([-40]))
-        _ = state.speech(piece("話した", 0, 1_000, final: true), nowMS: 10, levels: levels([-40]))
+        _ = state.fast(piece("話し", 0, 1_000, final: false), nowMS: 0, levels: levels([-40]))
+        _ = state.fast(piece("話した", 0, 1_000, final: true), nowMS: 10, levels: levels([-40]))
 
         let silent = levels([-40, -120, -120, -120])
-        let next = state.speech(piece("幻", 2_000, 4_000, final: false), nowMS: 20, levels: silent)
+        let next = state.fast(piece("幻", 2_000, 4_000, final: false), nowMS: 20, levels: silent)
 
         XCTAssertEqual(volatileTexts(next), [])
     }
@@ -163,9 +163,9 @@ final class LiveLayerStateTests: XCTestCase {
     func testSuppressedVolatileDoesNotAffectFinalAndCandidates() {
         var state = LiveLayerState(primaryWaitMS: 0)
         let silent = levels([-120, -120])
-        _ = state.speech(piece("幻", 0, 2_000, final: false), nowMS: 0, levels: silent)
+        _ = state.fast(piece("幻", 0, 2_000, final: false), nowMS: 0, levels: silent)
 
-        let outputs = state.speech(piece("幻の確定", 0, 2_000, final: true), nowMS: 10, levels: silent)
+        let outputs = state.fast(piece("幻の確定", 0, 2_000, final: true), nowMS: 10, levels: silent)
 
         guard case .primary(_, let candidate, _) = outputs.first else { return XCTFail("primaryが先頭に出る: \(outputs)") }
         XCTAssertEqual(candidate.text, "幻の確定")
@@ -174,13 +174,119 @@ final class LiveLayerStateTests: XCTestCase {
 
     func testEmptyFinalAlsoEndsTheShownUtterance() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
-        _ = state.speech(piece("話し", 0, 1_000, final: false), nowMS: 0, levels: levels([-40]))
-        _ = state.speech(piece("", 0, 1_000, final: true), nowMS: 10, levels: levels([-40]))
+        _ = state.fast(piece("話し", 0, 1_000, final: false), nowMS: 0, levels: levels([-40]))
+        _ = state.fast(piece("", 0, 1_000, final: true), nowMS: 10, levels: levels([-40]))
 
         let silent = levels([-40, -120, -120])
-        let next = state.speech(piece("幻", 1_000, 3_000, final: false), nowMS: 20, levels: silent)
+        let next = state.fast(piece("幻", 1_000, 3_000, final: false), nowMS: 20, levels: silent)
 
         XCTAssertEqual(volatileTexts(next), [])
+    }
+
+    // MARK: - 速報Sと確定S（precise: true）
+
+    private func primaryTexts(_ outputs: [LiveLayerOutput]) -> [String] {
+        outputs.compactMap { if case .primary(_, let candidate, _) = $0 { candidate.text } else { nil } }
+    }
+
+    func testFastFinalsAccumulateIntoVolatileUntilPreciseCovers() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: true)
+        _ = state.fast(piece("あ", 0, 1_000, final: true), nowMS: 1_000, levels: ChunkLevels())
+        _ = state.fast(piece("い", 1_000, 2_000, final: true), nowMS: 2_000, levels: ChunkLevels())
+        let shown = state.fast(piece("う", 2_000, 2_500, final: false), nowMS: 2_100, levels: ChunkLevels())
+
+        let covered = state.precise(piece("あい", 0, 1_500, final: true), nowMS: 7_000)
+
+        XCTAssertEqual(volatileTexts(shown), ["あいう"])
+        XCTAssertEqual(primaryTexts(covered), ["あい"])
+        XCTAssertEqual(volatileTexts(covered), ["う"])
+    }
+
+    func testPreciseFinalArrivingBeforeFastFinalStillRemovesIt() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: true)
+        _ = state.precise(piece("確定", 0, 2_000, final: true), nowMS: 7_000)
+
+        let late = state.fast(piece("速報", 500, 1_500, final: true), nowMS: 7_100, levels: ChunkLevels())
+
+        XCTAssertNil(state.oldestUncoveredFastAgeMS(nowMS: 7_100))
+        XCTAssertEqual(volatileTexts(late), [])
+    }
+
+    func testFastFinalBeyondPreciseFrontierIsWithdrawnWhenFrontierPasses() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: true)
+        _ = state.fast(piece("速報", 3_000, 4_000, final: true), nowMS: 4_000, levels: ChunkLevels())
+
+        let outputs = state.precise(piece("確定", 5_000, 6_000, final: true), nowMS: 12_000)
+
+        XCTAssertNil(state.oldestUncoveredFastAgeMS(nowMS: 12_000))
+        XCTAssertEqual(volatileTexts(outputs), [""])
+    }
+
+    func testPreciseLostPromotesUncoveredFastFinalsOnce() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: true)
+        _ = state.fast(piece("一つ目", 0, 1_000, final: true), nowMS: 1_000, levels: ChunkLevels())
+        _ = state.fast(piece("二つ目", 1_000, 2_000, final: true), nowMS: 2_000, levels: ChunkLevels())
+
+        let promoted = state.preciseLost(nowMS: 3_000)
+        let again = state.preciseLost(nowMS: 3_100)
+        let after = state.fast(piece("降格後", 3_000, 4_000, final: true), nowMS: 4_000, levels: ChunkLevels())
+
+        XCTAssertEqual(primaryTexts(promoted), ["一つ目", "二つ目"])
+        XCTAssertEqual(primaryTexts(again), [])
+        XCTAssertEqual(primaryTexts(after), ["降格後"])
+        XCTAssertNil(state.oldestUncoveredFastAgeMS(nowMS: 4_000))
+    }
+
+    func testSilentFastFinalIsNotQueued() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: true)
+
+        let outputs = state.fast(
+            piece("幻", 0, 2_000, final: true), nowMS: 2_000,
+            levels: levels([-120, LiveLayerState.silenceFloorDBFS]))
+
+        XCTAssertNil(state.oldestUncoveredFastAgeMS(nowMS: 2_000))
+        XCTAssertEqual(volatileTexts(outputs), [])
+    }
+
+    func testDictationVolatileIsNotShownWhenPrecise() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: true)
+
+        let outputs = state.dictation(piece("きょうは", 0, 2_000, final: false), nowMS: 0, levels: ChunkLevels())
+
+        XCTAssertEqual(volatileTexts(outputs), [])
+    }
+
+    func testOldestUncoveredFastAge() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: true)
+        XCTAssertNil(state.oldestUncoveredFastAgeMS(nowMS: 26_000))
+
+        _ = state.fast(piece("速報", 0, 1_000, final: true), nowMS: 1_000, levels: ChunkLevels())
+
+        XCTAssertEqual(state.oldestUncoveredFastAgeMS(nowMS: 26_000), 25_000)
+    }
+
+    func testWithoutPreciseFastFinalIsPrimary() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: false)
+
+        let outputs = state.fast(piece("速報", 0, 1_000, final: true), nowMS: 1_000, levels: ChunkLevels())
+
+        XCTAssertEqual(primaryTexts(outputs), ["速報"])
+        XCTAssertNil(state.oldestUncoveredFastAgeMS(nowMS: 1_000))
+    }
+
+    func testPreciseFinalIsPrimaryAndFeedsTheAligner() {
+        var state = LiveLayerState(primaryWaitMS: 0, precise: true)
+
+        let outputs = state.precise(piece("確定", 0, 1_000, final: true), nowMS: 7_000)
+
+        XCTAssertEqual(primaryTexts(outputs), ["確定"])
+        XCTAssertEqual(readies(outputs).map(\.primary.text), ["確定"])
+    }
+
+    func testPreciseVolatileIsIgnored() {
+        var state = LiveLayerState(primaryWaitMS: 4_000, precise: true)
+
+        XCTAssertTrue(state.precise(piece("暫定", 0, 1_000, final: false), nowMS: 1_000).isEmpty)
     }
 
     func testChunkLevelsKeepOnlyTheRecentWindow() {
@@ -195,17 +301,17 @@ final class LiveLayerStateTests: XCTestCase {
     func testEmptyTextProducesNothing() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
 
-        XCTAssertTrue(state.speech(piece("", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels()).isEmpty)
+        XCTAssertTrue(state.fast(piece("", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels()).isEmpty)
         XCTAssertTrue(state.dictation(piece("", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels()).isEmpty)
         XCTAssertTrue(state.drain().isEmpty)
     }
 
     func testDictationLostReleasesWaitingPrimaryAndStopsWaitingForLaterOnes() {
         var state = LiveLayerState(primaryWaitMS: 4_000)
-        _ = state.speech(piece("待っている", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels())
+        _ = state.fast(piece("待っている", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels())
 
         let released = readies(state.dictationLost(nowMS: 100))
-        let later = readies(state.speech(piece("降格後", 2_000, 3_000, final: true), nowMS: 200, levels: ChunkLevels()))
+        let later = readies(state.fast(piece("降格後", 2_000, 3_000, final: true), nowMS: 200, levels: ChunkLevels()))
 
         XCTAssertEqual(released.map(\.primary.text), ["待っている"])
         XCTAssertEqual(later.map(\.primary.text), ["降格後"])
@@ -214,7 +320,7 @@ final class LiveLayerStateTests: XCTestCase {
     func testSingleModeReleasesPrimaryImmediately() {
         var state = LiveLayerState(primaryWaitMS: 0)
 
-        let outputs = state.speech(piece("Sだけ", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels())
+        let outputs = state.fast(piece("Sだけ", 0, 1_000, final: true), nowMS: 0, levels: ChunkLevels())
 
         XCTAssertEqual(readies(outputs).count, 1)
         XCTAssertEqual(readies(outputs).first?.secondaries.count, 0)
