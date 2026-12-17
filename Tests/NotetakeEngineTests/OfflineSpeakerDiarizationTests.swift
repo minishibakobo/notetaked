@@ -101,10 +101,7 @@ final class OfflineSpeakerDiarizationTests: XCTestCase {
 
     /// 収録が長くても実用になる速さ（実時間の10倍以上）で動く。初回のdownloadとCoreMLのコンパイルを計測から外すため、1回流してから測る
     func testDefaultRunsFasterThanRealtime() async throws {
-        // 定数にしたisSimulatorでは、後続が「実行されない」警告になりbuild警告ゼロのgateに落ちたので、実行時の環境変数で判定する
-        if ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != nil {
-            throw XCTSkip("simulatorのCoreMLはhostのCPUで動き、速さが実機を表さずhostの負荷で上下する。macOSのswift testで確かめる")
-        }
+        try skipOnSimulator("simulatorのCoreMLはhostのCPUで動き、速さが実機を表さずhostの負荷で上下する。macOSのswift testで確かめる")
         _ = try await run("conv-2-alternate")
 
         let result = try await run("conv-4-meeting")

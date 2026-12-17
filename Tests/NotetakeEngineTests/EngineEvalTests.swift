@@ -65,16 +65,7 @@ final class EngineEvalTests: XCTestCase {
     }
 
     func testFixedCandidatesAreFusedOrRejectedWithoutAddingWordsTheyDoNotHave() async throws {
-        // simulatorではFoundationModelsの推論が許されない（operationNotAllowed）ので回さず、macOSのswift testで確かめる。
-        // throwを#if内に直置きすると、後続が「実行されない」警告になりbuild警告ゼロのgateに落ちるため、定数経由にする
-        #if targetEnvironment(simulator)
-        let isSimulator = true
-        #else
-        let isSimulator = false
-        #endif
-        if isSimulator {
-            throw XCTSkip("simulatorではFoundationModelsの推論が許されない（operationNotAllowed）。macOSのswift testで確かめる")
-        }
+        try skipOnSimulator("simulatorではFoundationModelsの推論が許されない（operationNotAllowed）。macOSのswift testで確かめる")
         guard let model = FoundationModelFuser.makeIfAvailable() else {
             throw XCTSkip("Apple Intelligenceが使えない: \(FoundationModelFuser.unavailabilityReason() ?? "理由不明")")
         }

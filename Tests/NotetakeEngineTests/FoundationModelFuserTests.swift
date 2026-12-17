@@ -22,6 +22,7 @@ final class FoundationModelFuserTests: XCTestCase {
     }
 
     func testRealModelFusesOrIsRejectedButNeitherFailsNorIsUnavailable() async throws {
+        try skipOnSimulator("simulatorではFoundationModelsの推論が許されない。macOSのswift testで確かめる")
         guard let model = FoundationModelFuser.makeIfAvailable() else {
             throw XCTSkip("Apple Intelligenceが使えない: \(FoundationModelFuser.unavailabilityReason() ?? "理由不明")")
         }
