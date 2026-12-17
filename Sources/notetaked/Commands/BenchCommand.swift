@@ -13,7 +13,6 @@ struct Bench: AsyncParsableCommand {
             `s-precise`: SpeechTranscriberをvolatileだけで。
             `dictation`: DictationTranscriber（今のD）。
             `s-batch`: SpeechTranscriberを暫定なしで（今のL3の一段目と同じ設定）。
-            `sf-ondevice`: 旧来のSFSpeechRecognizerを端末の中だけで（サーバーへ落とさない。初回に音声認識の許可が要る）。
             既定の`--realtime`は100msの小片を、その100msが経過してから渡し、音声の終わりの後は無音を実時間で流す。
             最後の結果から3秒何も届かなければ打ち切る（上限は音声の終わりから20秒）。打ち切りの後の`finish()`で出た確定は`kind=forced`。
             `--fast-feed`は待たずに全部渡す。遅れは意味を持たないので字の比較だけに使う。
@@ -24,7 +23,7 @@ struct Bench: AsyncParsableCommand {
     @Argument(help: "16kHz mono WAV file")
     var audioFile: String
 
-    @Option(help: "Comma separated engines: s-fast, s-precise, dictation, s-batch, sf-ondevice")
+    @Option(help: "Comma separated engines: s-fast, s-precise, dictation, s-batch")
     var engines: String
 
     @Option(name: .customLong("out-dir"), help: "Directory the <engine>.tsv files are written to")

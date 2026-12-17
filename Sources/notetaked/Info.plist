@@ -7,6 +7,5 @@
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>NSMicrophoneUsageDescription</key><string>会議の音声を文字起こしするためにマイクを使います。</string>
   <key>NSAudioCaptureUsageDescription</key><string>ビデオ会議などMac上で再生される音声を文字起こしするために使います。</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>会議の音声を、この端末の中だけで文字起こしするために使います。</string>
 </dict>
 </plist>

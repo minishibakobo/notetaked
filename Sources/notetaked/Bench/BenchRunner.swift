@@ -40,7 +40,7 @@ enum BenchRunner {
 
     private struct Lane {
         let name: BenchEngineName
-        let recognizer: any BenchRecognizer
+        let recognizer: SystemLiveRecognizer
         let converter: AudioConverter
         let recorder: Recorder
         var collector: Task<Void, Never>?
@@ -157,21 +157,17 @@ enum BenchRunner {
     }
 
     private static func ensureAssets(engines: [BenchEngineName], locale: Locale) async throws {
-        if engines.contains(where: { $0 != .dictation && $0 != .sfOnDevice }) {
+        if engines.contains(where: { $0 != .dictation }) {
             try await SystemLiveRecognizer.ensureAssets(locale: locale)
         }
         if engines.contains(.dictation) {
             try await SystemLiveRecognizer.ensureDictationAssets(locale: locale)
         }
-        // modelは取得せず、許可だけを求める。許可が無ければ他のengineを動かす前に止める
-        if engines.contains(.sfOnDevice) {
-            try await SFOnDeviceRecognizer.ensureAuthorized()
-        }
     }
 
     private static func makeRecognizer(
         _ name: BenchEngineName, locale: Locale, origin: Date
-    ) async throws -> any BenchRecognizer {
+    ) async throws -> SystemLiveRecognizer {
         switch name {
         case .sFast:
             try await SystemLiveRecognizer(locale: locale, origin: origin)
@@ -181,8 +177,6 @@ enum BenchRunner {
             try await SystemLiveRecognizer(locale: locale, origin: origin, reportingOptions: [])
         case .dictation:
             try await SystemLiveRecognizer(dictationLocale: locale, origin: origin)
-        case .sfOnDevice:
-            try SFOnDeviceRecognizer(locale: locale, origin: origin)
         }
     }
 
