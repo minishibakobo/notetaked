@@ -1,6 +1,6 @@
 import Foundation
 
-/// 診断用のfile（Watchの状態・Watchの記録・実機gateの計測）の置き場所。
+/// 診断用のfile（Watchの状態・Watchの記録・実機gateの計測・最初の暫定の時刻）の置き場所。
 /// `Documents`は「ファイル」appから見えてしまうので、利用者に見せない`Application Support`の下に置く。
 /// 取り出す時は`devicectl device copy from --domain-type appDataContainer`で`Library/Application Support/Notetake/diagnostics`を指す
 enum DiagnosticsStore {
@@ -25,6 +25,11 @@ enum DiagnosticsStore {
 
     static func relayTraceDirectory() -> URL {
         directory().appendingPathComponent("relay-trace", isDirectory: true)
+    }
+
+    /// 収録ごとの「最初の暫定が出た時刻」の記録（本文は持たない。`FirstVolatileRecord`）。`diagnostics/`の直下に置く
+    static func volatileLogURL(prefix: String) -> URL {
+        directory().appendingPathComponent("volatile-\(prefix).jsonl")
     }
 
     /// 以前`Documents`に置いていた診断fileを、`Application Support`の下へ移す。

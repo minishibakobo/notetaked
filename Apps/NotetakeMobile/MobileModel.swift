@@ -13,6 +13,8 @@ final class MobileModel {
     private(set) var isRecording = false
     /// ライブ表示の状態。閉じた収録の遅れた再送は、表示中の収録のprefixと照らして混ぜない（Macと同じ`LiveDisplay`）
     private var display = LiveDisplay()
+    /// 各発話の最初の暫定の判定。収録を開くたびに作り直す
+    private var firstVolatile = FirstVolatileMarker()
     /// ライブ表示の発話。ライブの合成を止めているので、同じidの上書きは起きない
     var utterances: [Utterance] { display.utterances }
     /// L0（暫定）の文。確定すると消える
@@ -251,6 +253,7 @@ final class MobileModel {
             throw error
         }
         display.begin(prefix: prefix)
+        firstVolatile = FirstVolatileMarker()
         let events = liveSession.events
         let box = WeakBox(self)
         Task { @MainActor in
@@ -266,9 +269,17 @@ final class MobileModel {
         switch event {
         case .volatile(let source, let text):
             display.setVolatile(text, source: source, prefix: prefix)
+            // 閉じた収録の遅れた暫定は、表示と同じく混ぜない（今の収録の「最初」を誤って消費しないため）。
+            // Watch収録（`WatchRelayCoordinator.handleLive`）は測らない: 小片がまとめて届くので、表示までの時間が話した時刻と結びつかない
+            if prefix == display.displayedPrefix,
+                let record = firstVolatile.volatileArrived(text: text, source: source, atMS: Date().epochMS)
+            {
+                VolatileTrace.record(record, prefix: prefix)
+            }
         case .utterance(let utterance):
             if display.apply(utterance).outcome == .added {
                 lastTextAtMS = Date().epochMS
+                firstVolatile.utteranceAdded(source: utterance.source)
             }
         case .log(let message):
             Diag.log("live: \(message)")

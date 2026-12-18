@@ -203,6 +203,7 @@ final class WatchRelayCoordinator {
     /// Watchの収録のライブ処理の出来事。発話の本文は画面（Watchの状態の最後の文字）へだけ出し、logへは入れない
     private func handleLive(_ event: LiveRecordingEvent) {
         switch event {
+        // 最初の暫定の時刻は測らない: 小片がまとめて届くので、表示までの時間が話した時刻と結びつかない
         case .volatile, .recovered:
             break
         case .utterance(let utterance):
@@ -265,7 +266,7 @@ final class WatchRelayCoordinator {
         statusChanged()
     }
 
-    /// 1日1回まで（判定は`RetentionPolicy.isDue`）。`watch-obs`の記録と受領記録・`relay-trace`の計測の記録で30日を、
+    /// 1日1回まで（判定は`RetentionPolicy.isDue`）。`watch-obs`の記録と受領記録・`relay-trace`の計測の記録・`volatile-*.jsonl`（最初の暫定の時刻）で30日を、
     /// `watch-inbox/failed`で7日を過ぎたものを消す（置き場所は`DiagnosticsStore`）
     func pruneIfDue() {
         let nowMS = Date().epochMS
@@ -282,6 +283,9 @@ final class WatchRelayCoordinator {
                 nowMS: nowMS, matching: { !$0.hasPrefix("receipts-") })
             WatchInboxStore.prune(
                 directory: RelayTrace.directory(), days: RetentionPolicy.obsDays, nowMS: nowMS)
+            WatchInboxStore.prune(
+                directory: DiagnosticsStore.directory(), days: RetentionPolicy.obsDays, nowMS: nowMS,
+                matching: { $0.hasPrefix("volatile-") })
             store.pruneFailed(nowMS: nowMS)
         }
     }

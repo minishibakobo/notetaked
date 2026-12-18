@@ -7,7 +7,7 @@ iPhoneとWatchに関わる状態・注意・未確認をここに置く。Mac側
 - **iPhoneは単独で動く**。Macとの接続（ペアリング・QR・Bonjour）は無い。mic収録・ライブの文字起こし（L0・L1。速報S 1本で、DとL2は無い）・収録後の確定（L3）・話者分離・整形を、iPhoneの中で行う
 - **Watchの収録はiPhoneへ送る**。Watchは20秒のAAC小片を`WCSession.transferFile`で送り、止めると終わりの印（最後の小片の番号）を送る。iPhoneは受け取った小片を番号順につなぎ、`<開始時刻>-watch`というiPhoneの収録として保存する（生音声・ライブの層・L3）。MacにはWatchの収録は届かない
 - 出力はアプリの`Documents`（「ファイル」appで見える）。収録は`yyyy-MM-dd_HHmmss-iphone`（mic）と`yyyy-MM-dd_HHmmss-watch`（Watch）で、形式はMacと同じ（`<prefix>.live.txt` / `.timed.jsonl` / `.final.md` / `.speakers.json` / `.polished.md` / `.candidates.jsonl`）。生音声は`Application Support/Notetake/capture/<prefix>/`にあり、確定が済んだものは7日で消す（確定し直しができるのは生音声がある間だけ）
-- 診断のfile（`watch-status.json`・`watch-obs/`・`relay-trace/`）は`Application Support/Notetake/diagnostics/`にあり、「ファイル」appには出ない。取り出す時は`devicectl device copy from --domain-type appDataContainer`で`Library/Application Support/Notetake/diagnostics`を指す
+- 診断のfile（`watch-status.json`・`watch-obs/`・`relay-trace/`・`volatile-<prefix>.jsonl`）は`Application Support/Notetake/diagnostics/`にあり、「ファイル」appには出ない。取り出す時は`devicectl device copy from --domain-type appDataContainer`で`Library/Application Support/Notetake/diagnostics`を指す。`volatile-<prefix>.jsonl`はiPhoneのmic収録の「各発話の最初の暫定（L0）が出た時刻」（`{"at":epoch ms,"source","chars"}`。本文は持たない。Watch収録は測らない）。話してから最初の文字までを測る元で、30日で消える
 - 用語集は「用語集を編集」で1行1語。収録・確定のたびに読み直すので、再起動は要らない
 
 ## 配置と署名
