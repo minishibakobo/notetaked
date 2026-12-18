@@ -4,10 +4,10 @@ iPhoneとWatchに関わる状態・注意・未確認をここに置く。Mac側
 
 ## 構成
 
-- **iPhoneは単独で動く**。Macとの接続（ペアリング・QR・Bonjour）は無い。mic収録・ライブの文字起こし（L0〜L2）・収録後の確定（L3）・話者分離・整形を、iPhoneの中で行う
+- **iPhoneは単独で動く**。Macとの接続（ペアリング・QR・Bonjour）は無い。mic収録・ライブの文字起こし（L0・L1。速報S 1本で、DとL2は無い）・収録後の確定（L3）・話者分離・整形を、iPhoneの中で行う
 - **Watchの収録はiPhoneへ送る**。Watchは20秒のAAC小片を`WCSession.transferFile`で送り、止めると終わりの印（最後の小片の番号）を送る。iPhoneは受け取った小片を番号順につなぎ、`<開始時刻>-watch`というiPhoneの収録として保存する（生音声・ライブの層・L3）。MacにはWatchの収録は届かない
 - 出力はアプリの`Documents`（「ファイル」appで見える）。収録は`yyyy-MM-dd_HHmmss-iphone`（mic）と`yyyy-MM-dd_HHmmss-watch`（Watch）で、形式はMacと同じ（`<prefix>.live.txt` / `.timed.jsonl` / `.final.md` / `.speakers.json` / `.polished.md` / `.candidates.jsonl`）。生音声は`Application Support/Notetake/capture/<prefix>/`にあり、確定が済んだものは7日で消す（確定し直しができるのは生音声がある間だけ）
-- 診断のfile（`watch-status.json`・`watch-obs/`・`relay-trace/`）は`Application Support/Notetake/diagnostics/`にあり、「ファイル」appには出ない。取り出す時は`devicectl device copy from --domain-type appDataContainer`で`Library/Application Support/Notetake/diagnostics`を指す
+- 診断のfile（`watch-status.json`・`watch-obs/`・`relay-trace/`・`volatile-<prefix>.jsonl`）は`Application Support/Notetake/diagnostics/`にあり、「ファイル」appには出ない。取り出す時は`devicectl device copy from --domain-type appDataContainer`で`Library/Application Support/Notetake/diagnostics`を指す。`volatile-<prefix>.jsonl`はiPhoneのmic収録の「各発話の最初の暫定（L0）が出た時刻」（`{"at":epoch ms,"source","chars"}`。本文は持たない。Watch収録は測らない）。話してから最初の文字までを測る元で、30日で消える
 - 用語集は「用語集を編集」で1行1語。収録・確定のたびに読み直すので、再起動は要らない
 
 ## 配置と署名
@@ -49,7 +49,7 @@ iPhoneとWatchに関わる状態・注意・未確認をここに置く。Mac側
 - **`BGContinuedProcessingTask`**: 識別子は`io.github.bash0c7.notetake.ios.finalize`（固定）と`....finalize.*`（ワイルドカード）。bundle IDの接頭辞を持たない識別子は規則に合わないため、使っていない。実機でどちらが通るか、実機での継続時間、前面を離れても確定が続くか、システムUIの進み具合の表示、期限切れの取り消しから前面に戻って続きから行くか
 - **Watch**: 手首を下げた時の挙動、終わりの印の送信（`transferFile`）とiPhoneが近くに無い間の保持・後での到着、アプリが落ちた後の印の再送、Watch→iPhone（`didReceive` → 受け取り箱 → 取り込み → `final.md`）の通し。watchOSシミュレーターを使っていないので、Watchのコードはコンパイルしただけで、結合テストは`WatchRecordingIngest`（iPhone側の受け口の1つ内側）から
 - **構造の作り替えの分（Watch）**: 転送の部品を分けた（`WatchRecorder`・`WatchChunkTransferQueue`・`ChunkTransferLedger`）。確かめること: 小片の転送、失敗した小片の1回だけの再送、終わりの印の送信、`WCSession`が有効になる前に積み残した小片・印が有効になった後に送られること。配線と`WCSession`には自動テストが無い
-- 実機のSpeechでWatch小片に対するL1・L2の質。小片をまとめて流すとDの10秒の取り下げ（実時間の時計）でL2が弱くなりうる。L3は影響を受けない
+- 実機のSpeechでWatch小片に対するL1（速報S）の質と、小片がまとめて届いた時に速報Sが追いつくか。L3は影響を受けない
 - 以前のWatch継続収録の未確認（R3: 20秒ごとの起こしを1時間 / R4: 背面でSpeechAnalyzerが確定結果を出すか / R6 / R7: 無音再生の1時間・中断からの再開・電池 / R8）、2時間・8時間の連続、中断（通話・Siri・AirPods・アラーム）でWatch行が警告になるまで、ζの1時間あたりの電池（目標3%/時以下。userが着けて測る必要がある）
 - 参考値: Watchは約30分で10%減った例がある（画面の点灯を含みうる）。タイマーでWatchの収録が`halted`になり、再開は手動だった
 

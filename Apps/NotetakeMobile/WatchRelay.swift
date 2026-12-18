@@ -3,7 +3,7 @@ import NotetakeCore
 import NotetakeEngine
 
 /// 受け取り箱の小片を1件ずつ受け取り（`WatchIntakeQueue`が1本の列で渡す）、`WatchRecordingIngest`へ渡す。
-/// Watchの1回の収録がiPhoneの1つの収録になり、小片は生音声とライブの層（L1・L2）へ流れる。
+/// Watchの1回の収録がiPhoneの1つの収録になり、小片は生音声とライブの層（速報SのL1）へ流れる。
 /// 受け取り箱の1件をいつ消すかは、`WatchRecordingIngest`が返す結果（`WatchChunkOutcome`）で決める。
 /// 小片の変換・並べ替え・収録の終わりの判断は`NotetakeEngine`側にあり、ここは受け取り箱との橋渡しだけ
 @available(iOS 26, *)

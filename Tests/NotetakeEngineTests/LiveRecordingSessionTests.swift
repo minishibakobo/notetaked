@@ -86,7 +86,7 @@ final class LiveRecordingSessionTests: XCTestCase {
     private func makeRig(
         prefix: String, sources: [Source], fusion: FusionService, drainTimeout: Duration = .seconds(5),
         archive: SessionArchive = SessionArchive(), restoring: (reconciler: Reconciler, lastSeq: Int)? = nil,
-        read: Bool = true, startedAt: Date? = nil
+        read: Bool = true, startedAt: Date? = nil, liveFusion: Bool = true
     ) async throws -> Rig {
         let documents = root.appendingPathComponent("Documents", isDirectory: true)
         let captureDirectory = root.appendingPathComponent("capture/\(prefix)", isDirectory: true)
@@ -96,7 +96,7 @@ final class LiveRecordingSessionTests: XCTestCase {
             configuration: .init(
                 prefix: prefix, outputDirectory: documents, sessionInfoDirectory: captureDirectory,
                 deviceID: "dev-1", deviceName: "テスト端末", owner: "私", drainTimeout: drainTimeout,
-                startedAt: startedAt),
+                liveFusion: liveFusion, startedAt: startedAt),
             lanes: laneRigs.map(\.lane), archive: archive, fusion: fusion)
         if let restoring { try await session.restore(reconciler: restoring.reconciler, seq: restoring.lastSeq) }
         try await session.begin()
@@ -478,6 +478,47 @@ final class LiveRecordingSessionTests: XCTestCase {
         let elapsed = ContinuousClock.now - started
 
         XCTAssertLessThan(elapsed, .milliseconds(900), "laneの出し切りに使った時間も、待ちの上限の中に入る（足すと約1100ms）")
+        await model.openGate()
+    }
+
+    func testWithoutLiveFusionTheL1IsKeptAndNothingIsSentToFusion() async throws {
+        let model = appending()
+        let rig = try await makeRig(
+            prefix: "2026-12-11_153045-ios", sources: [.mic], fusion: FusionService(model: { model }),
+            liveFusion: false)
+        await speak(rig, .mic, "合成へ送らない発話", index: 0)
+        let saved = await rig.log.waitUntil { events in
+            events.contains { if case .utterance = $0 { true } else { false } }
+        }
+        await rig.session.stop()
+        await rig.session.settled()
+
+        XCTAssertTrue(saved)
+        let requests = await model.requests
+        XCTAssertEqual(requests.count, 0)
+        XCTAssertEqual(try rig.segments.map(\.text), ["合成へ送らない発話"])
+        XCTAssertEqual(try rig.revisions.count, 0)
+        let events = await rig.log.events
+        XCTAssertEqual(Self.layers(of: events), [.L1])
+    }
+
+    func testWithoutLiveFusionStopDoesNotWaitForFusion() async throws {
+        let model = FakeFusionModel(gateOpen: false) { FusionReply(text: $0.primary.text + "。", basis: .speech) }
+        let rig = try await makeRig(
+            prefix: "2026-12-11_153045-ios", sources: [.mic], fusion: FusionService(model: { model }),
+            drainTimeout: .seconds(5), liveFusion: false)
+        await speak(rig, .mic, "待たない発話", index: 0)
+        let saved = await rig.log.waitUntil { events in
+            events.contains { if case .utterance = $0 { true } else { false } }
+        }
+
+        let started = ContinuousClock.now
+        await rig.session.stop()
+        await rig.session.settled()
+        let elapsed = ContinuousClock.now - started
+
+        XCTAssertTrue(saved)
+        XCTAssertLessThan(elapsed, .seconds(1), "合成の待ちが空なので、drainTimeout（5秒）を待たずに閉じる")
         await model.openGate()
     }
 

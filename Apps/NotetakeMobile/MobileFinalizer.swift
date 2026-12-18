@@ -31,7 +31,7 @@ final class MobileFinalizer {
     private let continued = ContinuedProcessingBridge()
 
     /// - Parameters:
-    ///   - fusion: ライブの合成と二段目・整形が共有する、app全体で1つの`FusionService`
+    ///   - fusion: 二段目と整形が共有する、app全体で1つの`FusionService`
     ///   - isRecordingOpen: 収録がまだ開いているか（マイクで収録中・Watchの小片が届き続ける）。
     ///     開いている収録は、仕事を始める時点で見送る
     init(fusion: FusionService, isRecordingOpen: @escaping @Sendable (String) async -> Bool) {
@@ -90,7 +90,7 @@ final class MobileFinalizer {
 
     // MARK: - 入口
 
-    /// 収録の停止・区切りの後に呼ぶ。合成の残りを待ち終えた収録を、一段目から確定する
+    /// 収録の停止・区切りの後に呼ぶ。閉じる処理（`settled()`）を待ち終えた収録を、一段目から確定する
     func enqueue(prefix: String) {
         queue.discardDeferred(prefix: prefix)
         add(FinalizeJob(prefix: prefix))

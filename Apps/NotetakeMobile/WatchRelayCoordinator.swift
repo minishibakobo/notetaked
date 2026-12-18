@@ -18,8 +18,6 @@ protocol WatchRelayCoordinatorDelegate: AnyObject {
 @MainActor
 @Observable
 final class WatchRelayCoordinator {
-    /// Watchの小片が溜まっている件数がこれ以上なら、ライブの認識を1系統にする
-    private nonisolated static let singleBacklog = 3
     private static let tickInterval: Duration = .seconds(60)
     private static let retentionDefaultsKey = "watchRetentionLastRunMS"
 
@@ -83,7 +81,7 @@ final class WatchRelayCoordinator {
         let liveSessions = liveSessions
         let outputDirectory = MobileRecordingStore.documentsDirectory()
         let captureRoot = MobileRecordingStore.captureRoot()
-        // 受け取り箱の列は`relay`をfeederに作る。`intake`はWatchのライブ処理を始める時に、まとめて届いたか（遅れ）を見る
+        // `WatchRecordingIngest`より後に作る受け取り箱の列を、箱へ入れて渡す
         let intakeBox = intakeBox
         let ingest = WatchRecordingIngest(
             configuration: .init(
@@ -101,18 +99,12 @@ final class WatchRelayCoordinator {
                 },
                 openLive: { prefix, chunk in
                     let preparation = try await liveSessions.prepare(locale: MobileLiveSessionFactory.locale)
-                    // 小片はまとめて届く（実時間より速い）ので、溜まっている時は1系統へ降格して負荷を抑える。
-                    // 確定（L3）は2系統のまま
-                    let mode: DualLiveRecognizer.Mode =
-                        intakeBox.backlog >= Self.singleBacklog ? .single : preparation.mode
                     for notice in preparation.notices { Diag.log("watch live: \(notice)") }
                     let liveSession = try await liveSessions.open(
                         prefix: prefix, source: .watch, platform: .watchos, owner: chunk.owner,
                         deviceID: chunk.device, deviceName: chunk.deviceName,
                         input: InputDevice(name: "Apple Watch", uid: chunk.device, spatial: false),
-                        locale: MobileLiveSessionFactory.locale, mode: mode,
-                        // 小片が実時間より速く届くので、遅れの判定が成り立たない。確定Sは足さない
-                        precise: false, direction: nil)
+                        locale: MobileLiveSessionFactory.locale, direction: nil)
                     let events = liveSession.events
                     Task { @MainActor in
                         for await event in events { box.value?.handleLive(event) }
@@ -211,6 +203,7 @@ final class WatchRelayCoordinator {
     /// Watchの収録のライブ処理の出来事。発話の本文は画面（Watchの状態の最後の文字）へだけ出し、logへは入れない
     private func handleLive(_ event: LiveRecordingEvent) {
         switch event {
+        // 最初の暫定の時刻は測らない: 小片がまとめて届くので、表示までの時間が話した時刻と結びつかない
         case .volatile, .recovered:
             break
         case .utterance(let utterance):
@@ -239,7 +232,7 @@ final class WatchRelayCoordinator {
     }
 
     /// Watchの収録が閉じた（終わりの印の番号までそろった、または最後の小片から30分たった）時。
-    /// ライブの合成の残りを待ち終えてから、小片をつないだ全体で確定（L3）する
+    /// 収録を閉じる処理（`settled()`）を待ち終えてから、小片をつないだ全体で確定（L3）する
     private func recordingClosed(prefix: String, liveSession: LiveRecordingSession?) {
         delegate?.watchRelayChangedRecordings()
         Task { @MainActor in
@@ -273,7 +266,7 @@ final class WatchRelayCoordinator {
         statusChanged()
     }
 
-    /// 1日1回まで（判定は`RetentionPolicy.isDue`）。`watch-obs`の記録と受領記録・`relay-trace`の計測の記録で30日を、
+    /// 1日1回まで（判定は`RetentionPolicy.isDue`）。`watch-obs`の記録と受領記録・`relay-trace`の計測の記録・`volatile-*.jsonl`（最初の暫定の時刻）で30日を、
     /// `watch-inbox/failed`で7日を過ぎたものを消す（置き場所は`DiagnosticsStore`）
     func pruneIfDue() {
         let nowMS = Date().epochMS
@@ -290,6 +283,9 @@ final class WatchRelayCoordinator {
                 nowMS: nowMS, matching: { !$0.hasPrefix("receipts-") })
             WatchInboxStore.prune(
                 directory: RelayTrace.directory(), days: RetentionPolicy.obsDays, nowMS: nowMS)
+            WatchInboxStore.prune(
+                directory: DiagnosticsStore.directory(), days: RetentionPolicy.obsDays, nowMS: nowMS,
+                matching: { $0.hasPrefix("volatile-") })
             store.pruneFailed(nowMS: nowMS)
         }
     }

@@ -33,6 +33,10 @@ public actor LiveRecordingSession {
         /// 閉じる操作（`stop()`）の開始から、残った合成を待ち終えるまでの上限。laneの出し切りに使った時間も含む。
         /// 応答しないmodelで`settled()`が長引かないようにする
         public var drainTimeout: Duration
+        /// ライブの合成（L2）をするか。`false`の時は確定（L1）のまま閉じる。
+        /// iPhone・Watchは速報S 1本でsecondaryが空なので、合成しても文は直らず、`stop()`後の待ちと端末の負荷だけが増える。
+        /// 合成の台帳（`fusion.register`）にも載せない。結果の来ない文を、結果待ちとして残さないため
+        public var liveFusion: Bool
         /// `session`の`started`にする時刻。nilなら`begin()`の時刻。prefixが収録の開始時刻なので、
         /// 閉じる前の収録の後始末を待って`begin()`が遅れても、prefixと食い違わせない時に渡す
         public var startedAt: Date?
@@ -41,7 +45,8 @@ public actor LiveRecordingSession {
         public init(
             prefix: String, outputDirectory: URL, sessionInfoDirectory: URL? = nil, platform: Platform = .ios,
             deviceID: String, deviceName: String, owner: String, glossary: Glossary = Glossary(),
-            drainTimeout: Duration = .seconds(5), startedAt: Date? = nil, now: @escaping @Sendable () -> Date = { Date() }
+            drainTimeout: Duration = .seconds(5), liveFusion: Bool = true, startedAt: Date? = nil,
+            now: @escaping @Sendable () -> Date = { Date() }
         ) {
             self.prefix = prefix
             self.outputDirectory = outputDirectory
@@ -52,6 +57,7 @@ public actor LiveRecordingSession {
             self.owner = owner
             self.glossary = glossary
             self.drainTimeout = drainTimeout
+            self.liveFusion = liveFusion
             self.startedAt = startedAt
             self.now = now
         }
@@ -279,6 +285,7 @@ public actor LiveRecordingSession {
         case .l1(let piece):
             await accept(piece, source: source)
         case .candidatesReady(let id, let primary, let secondaries):
+            guard configuration.liveFusion else { break }
             await submitFusion(id: id, primary: primary, secondaries: secondaries, source: source)
         case .log(let message):
             continuation.yield(.log(message))
@@ -307,7 +314,7 @@ public actor LiveRecordingSession {
         }
         succeeded(.appendLive)
         succeeded(.fusionWrite)
-        fusion.register(id: piece.id, l1Text: piece.text)
+        if configuration.liveFusion { fusion.register(id: piece.id, l1Text: piece.text) }
         for utterance in reconciler.apply(.segment(segment)) {
             continuation.yield(.utterance(utterance))
         }

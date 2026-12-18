@@ -16,8 +16,10 @@ Mac・iPhone・Watchの間に接続（ペアリング）は無い。端末ごと
 |---|---|---|
 | L0 | 収録中 | 暫定。確定前の途中結果（画面に暫定として出る） |
 | L1 | 収録中 | 確定。`SpeechTranscriber`の確定結果 |
-| L2 | 収録中 | 端末上のLLM（Foundation Models）が、`SpeechTranscriber`と`DictationTranscriber`の2つの候補と用語集から作る合成。候補に無い内容は足さない（作りすぎ検査で不採用ならL1のまま） |
+| L2 | 収録中（Macのみ） | 端末上のLLM（Foundation Models）が、`SpeechTranscriber`と`DictationTranscriber`の2つの候補と用語集から作る合成。候補に無い内容は足さない（作りすぎ検査で不採用ならL1のまま） |
 | L3 | 収録後 | 収録した生音声の一括の確定。一段目は2系統の認識と話者分離（合成なし）、二段目は合成。話者付きの`final.md`になる。二段目の合成が採用されない行は、一括認識（一段目）の文のまま残す（ライブの文へは倒さない） |
+
+iPhone・Watchのライブは速報S（`SpeechTranscriber`の`.fastResults`）1本で、L0とL1だけ（D・L2は行わない）。最終版は停止後のL3が生音声から作り直す。実機では未検証。
 
 用語集（固有名詞・社内用語）はLLMの合成だけに効く。`contextualStrings`はja-JPで効かない。用語集は、設定の1行1語の一覧と、ownerの名前と、その端末の過去の収録の話者名から作る。Macは設定Window、iPhoneは「用語集を編集」で編集する。
 
@@ -29,7 +31,7 @@ Mac・iPhone・Watchの間に接続（ペアリング）は無い。端末ごと
 | `NotetakeCore` | `Sources/NotetakeCore` | 端末に依存しない純ロジック（Watchもlinkする。Speech・Foundation Models・FluidAudioは入れない）。生音声の形式と時刻の基準点 / Segment / Reconciler / 合成の作りすぎ検査 / 収録後の確定の規則（順番待ち・再試行・失敗の数え方）/ Watchの小片の転送の規則と収録の組み立てなど。実行（Task・process・`WCSession`）は持たない |
 | `NotetakeEngine` | `Sources/NotetakeEngine` | MacとiPhoneで共通のエンジン。Speech・Foundation Models・FluidAudioを使う。dirは`Recognition`（認識）/ `Diarization`（話者分離）/ `Fusion`（合成）/ `Live`（ライブの収録）/ `Finalize`（確定の段取り）/ `Polish`（整形）/ `Watch`（Watchの小片の取り込み）。ライブの1収録は`LiveRecordingSession`、1 sourceの認識は`SourceLane`、合成の入口は`FusionService`、収録後の確定の手順は`StandaloneFinalizer`（一段目の取り込み`FirstStageCommit`、二段目`StageTwoRunner`） |
 | Notetake.app | `Apps/Notetake` | メニューバーapp。capture-daemonとserveを子processとして起動・監視・再起動・終了し、メニューにsourceごとの取り込みの状態を出す。ライブパネル（本文・操作ボタン・入力デバイス選択）、設定Window（保存先・名前・用語集）、「収録の話者」windowを持つ。serveの起動・再起動・見張りは`ServeSupervisor` |
-| NotetakeMobile | `Apps/NotetakeMobile` | iPhone app。単独で収録し、ライブの3層と収録後の確定（L3）・話者分離・整形をiPhoneの中で行う（iPhone 16eは空間音声FOAで方位付き）。収録の一覧・詳細・話者の名前付け・人数を指定した確定し直し・用語集の編集がある。Watchの小片を受け取り、Watchの収録として保存する。`MobileModel`が束ね役で、確定は`MobileFinalizer`、Watchの受け取りは`WatchRelayCoordinator`が持つ |
+| NotetakeMobile | `Apps/NotetakeMobile` | iPhone app。単独で収録し、ライブ（速報S 1本）と収録後の確定（L3）・話者分離・整形をiPhoneの中で行う（iPhone 16eは空間音声FOAで方位付き）。収録の一覧・詳細・話者の名前付け・人数を指定した確定し直し・用語集の編集がある。Watchの小片を受け取り、Watchの収録として保存する。`MobileModel`が束ね役で、確定は`MobileFinalizer`、Watchの受け取りは`WatchRelayCoordinator`が持つ |
 | NotetakeWatch | `Apps/NotetakeWatch` | Watch app。手首を下げても録れ続け、20秒のAAC小片を`WCSession.transferFile`でiPhoneへ送り、小片ごとに`sendMessage`の合図でiPhoneを起こす。止めると終わりの印（最後の小片の番号）を送る。表示は最小（色の点と1行と触覚）。録音は`WatchRecorder`、転送は`WatchChunkTransferQueue`（規則はCoreの`ChunkTransferLedger`） |
 
 出力: `<prefix>.live.txt` / `.timed.jsonl`（全record。発話の改訂の履歴を含む）/ `.final.md`（`HH:mm:ss **話者**（場所）: 本文`）/ `.speakers.json`（話者ごとの名前と発話秒数）/ `.polished.md` / `.candidates.jsonl`（L3の二段目の候補）。形式はMacとiPhoneで同じ。収録中の発話には話者を付けず、micは自分の名前、systemは「リモート」と表示する。収録の停止または区切りの後に、その収録の生音声全体を一括で文字起こしと話者分離（L3）し、話者付きの`.final.md`と`.speakers.json`を書く。話者の名前は付けられ、人数を指定して確定し直せる（Macはメニューの「収録の話者」window、iPhoneは収録の詳細）。

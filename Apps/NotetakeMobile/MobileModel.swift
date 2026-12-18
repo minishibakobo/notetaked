@@ -13,7 +13,9 @@ final class MobileModel {
     private(set) var isRecording = false
     /// ライブ表示の状態。閉じた収録の遅れた再送は、表示中の収録のprefixと照らして混ぜない（Macと同じ`LiveDisplay`）
     private var display = LiveDisplay()
-    /// ライブ表示の発話。L1で出て、L2で文が変わった発話は同じidで上書きされる（`l1Text`が付く）
+    /// 各発話の最初の暫定の判定。収録を開くたびに作り直す
+    private var firstVolatile = FirstVolatileMarker()
+    /// ライブ表示の発話。ライブの合成を止めているので、同じidの上書きは起きない
     var utterances: [Utterance] { display.utterances }
     /// L0（暫定）の文。確定すると消える
     var volatileText: String { display.volatile[.mic] ?? "" }
@@ -33,15 +35,13 @@ final class MobileModel {
 
     private let recorder = Recorder()
     private let liveSessions = MobileLiveSessionFactory()
-    /// 収録後の確定（L3の二段）。合成のgateはライブの合成と共有する
+    /// 収録後の確定（L3の二段）
     let finalizer: MobileFinalizer
     /// 直前に使った収録のprefix。同じ秒に開始と区切りが重なってもprefixが衝突しないよう、開始時刻をずらすのに使う
     private var lastPrefix: String?
-    /// 開いているマイクの収録。開く前に入れ、閉じて合成の残りを待ち終えた時に外す。
+    /// 開いているマイクの収録。開く前に入れ、閉じる処理（`settled()`）を待ち終えた時に外す。
     /// `lastPrefix`は次の収録の準備中に先に替わるので、開いているかの判断には使わない
     private var openMicRecordings = OpenRecordingBook()
-    /// 収録中の認識の系統。収録の始めに、Dの資材を用意できたかで決める
-    private var liveMode = DualLiveRecognizer.Mode.dual
     private var recordingStartedAtMS: Int64?
     /// 開始と停止を1本の列にする。準備中の停止は開始が終わってから`recorder.stop()`へ届き、
     /// 再開は停止の完了を待つ（`Recorder.start`が`await`の間に再入されるのを避ける）
@@ -134,7 +134,6 @@ final class MobileModel {
             var startingPrefix: String?
             do {
                 let preparation = try await self.liveSessions.prepare(locale: MobileLiveSessionFactory.locale)
-                self.liveMode = preparation.mode
                 for notice in preparation.notices { Diag.log("live: \(notice)") }
                 // 準備中に停止が押されたら、マイクを開かずに終える
                 guard self.isRecording else { return }
@@ -193,14 +192,14 @@ final class MobileModel {
         }
     }
 
-    /// 閉じた収録の合成の残りの待ちを、開始・区切り・停止の列（`lifecycleTask`）の外で行う。列の中で待つと、
+    /// 閉じた収録の閉じる処理（`settled()`）の待ちを、開始・区切り・停止の列（`lifecycleTask`）の外で行う。列の中で待つと、
     /// 次の操作が最大で待ちの上限（5秒）塞がれる。遅れて届いた結果は、閉じた収録の記録へ足され、
     /// 表示は収録のprefixが表示中のものと一致する時だけ上書きされる（`LiveDisplay`）
     private func settleInBackground(_ liveSession: LiveRecordingSession) {
         Task { @MainActor in
             await liveSession.settled()
             self.refreshRecordings()
-            // ライブの合成が済んでから確定する（閉じた収録の`timed.jsonl`への書き込みが、確定の取り込みと重ならないように）
+            // 収録を閉じる処理が済んでから確定する（閉じた収録の`timed.jsonl`への書き込みが、確定の取り込みと重ならないように）
             self.openMicRecordings.closed(liveSession.prefix)
             self.finalizer.enqueue(prefix: liveSession.prefix)
             self.finalizer.retryDeferred()
@@ -236,7 +235,7 @@ final class MobileModel {
         return prefix
     }
 
-    /// 新しい収録のライブ処理を始め、表示を新しい収録へ切り替える。切り替えた後は古い収録のL2の再送が
+    /// 新しい収録のライブ処理を始め、表示を新しい収録へ切り替える。切り替えた後は古い収録の遅れた通知が
     /// 届いても、prefixが違うので表示へ混ぜない
     private func openLiveSession(
         prefix: String, input: InputDevice, direction: @escaping @Sendable (Int64, Int64) async -> Direction?
@@ -247,14 +246,14 @@ final class MobileModel {
         do {
             liveSession = try await liveSessions.open(
                 prefix: prefix, source: .mic, owner: settings.ownerName, deviceID: settings.deviceID,
-                deviceName: settings.deviceName, input: input, locale: MobileLiveSessionFactory.locale, mode: liveMode,
-                // 確定Sを足した3本の同時実行の負荷を、iPhoneの実機で確かめていないため足さない（実機確認が済むまで）
-                precise: false, direction: direction)
+                deviceName: settings.deviceName, input: input, locale: MobileLiveSessionFactory.locale,
+                direction: direction)
         } catch {
             openMicRecordings.closed(prefix)
             throw error
         }
         display.begin(prefix: prefix)
+        firstVolatile = FirstVolatileMarker()
         let events = liveSession.events
         let box = WeakBox(self)
         Task { @MainActor in
@@ -270,9 +269,17 @@ final class MobileModel {
         switch event {
         case .volatile(let source, let text):
             display.setVolatile(text, source: source, prefix: prefix)
+            // 閉じた収録の遅れた暫定は、表示と同じく混ぜない（今の収録の「最初」を誤って消費しないため）。
+            // Watch収録（`WatchRelayCoordinator.handleLive`）は測らない: 小片がまとめて届くので、表示までの時間が話した時刻と結びつかない
+            if prefix == display.displayedPrefix,
+                let record = firstVolatile.volatileArrived(text: text, source: source, atMS: Date().epochMS)
+            {
+                VolatileTrace.record(record, prefix: prefix)
+            }
         case .utterance(let utterance):
             if display.apply(utterance).outcome == .added {
                 lastTextAtMS = Date().epochMS
+                firstVolatile.utteranceAdded(source: utterance.source)
             }
         case .log(let message):
             Diag.log("live: \(message)")
