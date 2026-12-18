@@ -244,7 +244,7 @@ Mac appを`make install-app`で入れ直し、実機のMacで確かめた。**�
 
 1. **Macのライブの確定S（2026-12-17）を実収録で確かめる**: 実装・`make verify`・最終reviewまで済み、実機では未確認。`make install-app`の後の普段の会議で、L1の欠け（L3と比べる。`scripts/measure/union.rb`は`notetaked bench`のtsvを読むので、`timed.jsonl`のL1・L3をtsvへ変える小さなscriptが要る。まだ無い）、降格のlog（`serve.log`の「確定S」）、停止・区切りの最後の発話が残ることを見る。根拠の計測は実収録の抜粋10本で、欠け率が速報S 4.8%・確定S 1.7%（`scripts/measure/README.md`）
 
-2. **iPhone / Watch**（issue #29。ライブは速報Sの高速表示に特化。branch `mobile-fast-live`のdraft PRの本文に、今の状態・実機で分かったこと・次のplanをまとめた。**続きはそのPRを読んでから**）: iPhoneのライブは速報S 1本にした（`make verify`済み）。有線の実機はiPhone 13 Pro（device skillは16eに固定されていて取り違えた。端末idは`devicectl list devices`で確かめる）。13 Proの短い収録では最初の文字まで中央値0.89秒（量が少なく未判定）。L3がWatch収録の`watch.pcm`を見ない不具合を見つけた（未修正）。次はWatchの速報表示（設計はuser承認済み、planは承認待ち）
+2. **iPhone / Watch**（issue #29。ライブは速報Sの高速表示に特化。branch `mobile-fast-live`のdraft PR #30の本文に、今の状態・実機で分かったこと・次のplanをまとめた。**続きはそのPRを読んでから**）: iPhoneのライブは速報S 1本にした（`make verify`済み）。有線の実機はiPhone 13 Pro（device skillは16eに固定されていて取り違えた。端末idは`devicectl list devices`で確かめる）。13 Proの短い収録では最初の文字まで中央値0.89秒（量が少なく未判定）。L3がWatch収録の`watch.pcm`を見ない不具合を見つけた（未修正）。次はWatchの速報表示（設計はuser承認済み、planは承認待ち）
 3. **userが画面の前にいる時**: 設定Windowの用語集（入力・保存・次の収録への反映。userが後回しにした）と、実マイク・system音声のライブの3層、静かな部屋でのL0の抑制を確かめる。Macの版を入れ替える時は、userの収録中でない時に了承を得て`make install-app`
 4. **userの日頃の利用から**: 話者分離の過分割・過統合、合成の誤選択、再ログイン後の自動起動の問い合わせを受ける。Watchの電池・中断・連続録音は`docs/ios-watch.md`
 5. **Web版の構想**（issueは未作成、設計もspecも無い）: Googleログイン必須、データはGoogle Driveを正（ローカルはバッファ）、認可はGoogle OAuthでkeychain等の秘匿保存は使わずログインの都度取得、フロントはPicoRuby:wasmで完結、許可するアカウント（任意のGoogleか特定のWorkspaceドメインか）はサーバー起動時の設定で固定。まず、トークンをメモリ上のみで扱うOAuth（Authorization Code + PKCE等）、PicoRuby wasmからのHTTPS / fetch、Drive REST APIのscopeを調査する
