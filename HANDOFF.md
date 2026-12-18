@@ -8,7 +8,7 @@
 
 - **Mac・iPhone・Watchは接続しない**。Mac↔iPhoneの連携（ペアリング・QR・Bonjour + TLS PSK・`peer` / `peer_seg` / `watch_status`・`orphans.jsonl`）は削除した
 - **Mac**: メニューバーapp + `capture-daemon` + `serve`。マイクとsystem音声を文字起こしする
-- **iPhone**: 単独で動く。mic収録・ライブの層（L0〜L2）・収録後の確定（L3）・話者分離・整形をiPhoneの中で行い、出力を`Documents`（「ファイル」app）に置く。Watchの小片を受け取る
+- **iPhone**: 単独で動く。mic収録・ライブ（速報S 1本。L0・L1）・収録後の確定（L3）・話者分離・整形をiPhoneの中で行い、出力を`Documents`（「ファイル」app）に置く。Watchの小片を受け取る
 - **Watch**: 録音して20秒の小片をiPhoneへ送り、止めると終わりの印を送る。iPhoneがWatchの収録を`<開始時刻>-watch`というiPhoneの収録として保存する。Macへは届かない
 - `NotetakeEngine`（Speech・Foundation Models・FluidAudio）をMacとiPhoneで共有する。`NotetakeCore`はWatchもlinkするので、Speech・Foundation Models・FluidAudioをimportしない
 
@@ -47,17 +47,17 @@
 
 | 層 | 内容 |
 |---|---|
-| L0 | 暫定。Macは速報S（`SpeechTranscriber`の`.fastResults`）の確定の並びと暫定（確定Sに覆われた所から並びを外す。確定Sが動いている間はDの暫定を出さない）。iPhone・Watch・降格後は`SpeechTranscriber`の`.fastResults`の暫定結果と、`DictationTranscriber`の暫定結果。最初の文字までが約0.5〜1.7秒（小さい声のquiet-voiceが約1.7秒。改修前は約11.5秒）。暫定文の時間範囲に重なる小片の音量（`AudioLevel.dbfs`）の最大が-70 dBFS以下なら出さない（`LiveLayerState.volatile`。音量を測れない時は出す。一度出した発話は静かになっても消さない。L1・合成の入力・Dの副候補は変えない） |
-| L1 | 確定。Macは確定S（`SpeechTranscriber`の`[.volatileResults]`、`.fastResults`なし）の確定で、速報Sより約4.6秒（最大約11秒）遅れて出る。確定Sが始められない・終わる・20秒以上の遅れが30秒続く・速報の確定を25秒覆わない時は、その収録の間は速報Sの確定へ降格する（一方通行、logにだけ出る）。iPhone・Watchは速報Sの確定（実機で負荷を確かめていないので今のまま）。時刻の正は`audioTimeRange` |
-| L2 | 端末上のLLM（Foundation Models、`.permissiveContentTransformations`）がS・Dの候補と用語集と直前の確定発話（合成後の文、最大5件）から作る合成。`FabricationGuard`（作りすぎ・削りすぎ検査）で不採用ならL1のまま。LLMの待ち行列は端末ごとに1本・直列・未処理の上限3（超えたら古いものから諦めL1）。mic収録の要求を優先する |
+| L0 | 暫定。Macは速報S（`SpeechTranscriber`の`.fastResults`）の確定の並びと暫定（確定Sに覆われた所から並びを外す。確定Sが動いている間はDの暫定を出さない）。Macで確定Sが降格した後は、速報Sの暫定結果と`DictationTranscriber`の暫定結果。iPhone・Watchは速報S（`SpeechTranscriber`の`[.volatileResults, .fastResults]`）1本の暫定結果だけで、Dは使わない。最初の文字までが約0.5〜1.7秒（Macの値。小さい声のquiet-voiceが約1.7秒。改修前は約11.5秒）。iPhone・Watchの実機の値は未検証。暫定文の時間範囲に重なる小片の音量（`AudioLevel.dbfs`）の最大が-70 dBFS以下なら出さない（`LiveLayerState.volatile`。音量を測れない時は出す。一度出した発話は静かになっても消さない。L1・合成の入力・Dの副候補は変えない） |
+| L1 | 確定。Macは確定S（`SpeechTranscriber`の`[.volatileResults]`、`.fastResults`なし）の確定で、速報Sより約4.6秒（最大約11秒）遅れて出る。確定Sが始められない・終わる・20秒以上の遅れが30秒続く・速報の確定を25秒覆わない時は、その収録の間は速報Sの確定へ降格する（一方通行、logにだけ出る）。iPhone・Watchは速報Sの確定（確定Sなし）。時刻の正は`audioTimeRange` |
+| L2 | Macのライブだけ。iPhone・Watchのライブでは行わない（`LiveRecordingSession.Configuration.liveFusion`を`false`にして開く）。端末上のLLM（Foundation Models、`.permissiveContentTransformations`）がS・Dの候補と用語集と直前の確定発話（合成後の文、最大5件）から作る合成。`FabricationGuard`（作りすぎ・削りすぎ検査）で不採用ならL1のまま。LLMの待ち行列は端末ごとに1本・直列・未処理の上限3（超えたら古いものから諦めL1）。mic収録の要求を優先する |
 | L3 | 収録後の確定。一段目は生音声全体の2系統の認識と話者分離（合成なし）、二段目はその候補の合成。MacもiPhoneも、停止・区切りの後に始まる。二段目の候補は`<prefix>.candidates.jsonl`。二段目の合成が採用されない行は、一括認識（一段目）の文のまま残す（下） |
 
 - 発話の改訂は`timed.jsonl`の`revision` recordに残る（`layer`・合成後の`text`・`basis`・合成しなかった理由の`kept` / `keptDetail`）。Segmentの`layer`は既定L1で、取り込んだL3の確定はL3
 - **L3は倒し先を持たない（二段目の合成が採用されない時は一括認識の文のまま）**: `StageTwoRunner`は不採用（`.kept`）の行にL3の改訂を書くが、文は持たせず（`text`はnil）、理由の`kept`だけを残す。`kept_detail`は`failed`のmodelの説明だけで、旧版が書いた`"live"`は読むだけ（`Reconciler`は`kept`のある改訂の文を使わないので、古い収録も一段目のまま表示する）。ライブの文へ倒す案は、ライブが`.fastResults`で欠けた文を最終へ持ち込んだので外した（実収録で、不採用225行のうち倒し先146行が欠けを持ち込んだ）。`docs/eval/2026-12-14-quality-gaps.md`の倒し先の記述は、その時点の記録
 - **一括認識のDの組み方**（`DualBatchRecognizer.pair`）: 複数のSの句にまたがるDの句は、Dのrunを、runの時間の大半が入るSの句ごとに切り、各句に自分のrunだけの副候補を付ける。runが使えない時は、Dの8割以上が1つのSの句に収まる時だけ組にする。ライブの組（`CandidateAligner`の既定）は変えていない
 - **`timed.jsonl`の`seg`の任意の`runs`**: ライブのL1の`seg`に、`[{"text","start","end"}]`（壁時計のepoch ms）を持たせうる。値が無い時（旧形式・確定版・Speechがrunを返さない・1つでも壁時計に直せないrun）はkeyごと書かない。`SourceLane`が書く（Mac・iPhone・Watchで同じ経路）。容量の見積もりは約0.5〜0.8MB/時間（実測ではない）
-- iPhoneのライブも2系統（S・D）が既定で、遅れが溜まったら1系統へ降格する。Watchの収録は、ライブ処理を始める時に受け取り箱に3件以上溜まっていたら1系統で始める。L3は常に2系統
-- Apple Intelligenceが使えない端末では合成せず、L2はL1のまま（理由は`kept: unavailable`）。modelが後から使えるようになると、`.kept(.unavailable)`の発話はL3の二段目で合成し直す
+- iPhone・Watchのライブは、mic収録もWatch収録も、速報S 1本・Dなし・確定Sなし・ライブの合成なしで固定する（`MobileLiveSessionFactory.open`が`.single`・`precise: false`・`liveFusion: false`で開く）。L1は速報Sの確定で、`timed.jsonl`・`final.md`の元になる。Watchの小片が溜まっていても同じ1系統で、降格の分岐は無い。ライブの欠けは停止後のL3が埋める。Dの資材と合成のmodelはL3のために`prepare`が用意を続ける。L3は常に2系統（`.dual`）で、二段目の合成も行う
+- Apple Intelligenceが使えない端末では合成せず、L2（Mac）はL1のまま（理由は`kept: unavailable`）。modelが後から使えるようになると、`.kept(.unavailable)`の発話はL3の二段目で合成し直す
 
 ### 用語集
 
@@ -174,6 +174,10 @@ Mac appを`make install-app`で入れ直し、実機のMacで確かめた。**�
   - 同じ秒の中での開始→区切り→区切りで、3つ目のprefixが1つ目と重なる不具合を、この順序のテストが見つけて直した（直前のprefixより前へ戻さない。この割り当ては`RecordingPrefixAllocator`へ出して単体のテストもある）。実機の収録では確かめていない
   - Mac appで、L0（暫定）の更新が発話一覧を代入し直さなくなった（`LiveDisplayModel`）。SwiftUIの描き直しが実際に減ったかは実機で未確認
   - serveの監督の判断（再起動・失敗の数え方・孤児の選別・スリープ復帰の猶予）は、Coreの単体テストで固めた。実機では未確認。「意図した停止」の判定（`DaemonClient`の同一性）はapp側に残り、テストが無い
+- **iPhone・Watchのライブを速報S 1本にした分（issue #29）: 未検証**。コードは変えたが、実機（iPhone 16e・Apple Watch Series 8）には入れていない。確かめること（入れ方は`docs/ios-watch.md`）:
+  - 最初の文字までの中央値が1.5秒以下であること
+  - 停止後に`final.md`ができ、ライブより字が多いこと（ライブの欠けをL3が埋めること）
+  - 30分以上収録して、止まり・電池・発熱に問題が無いこと
 - **iPhone**（`docs/ios-watch.md`に詳細）:
   - 実機のmic収録、Speech（S・D。シミュレーターではSpeechが使えない）、Foundation Models、FluidAudio、FOAの方位
   - 背面受信（Watch受信モード）とmic収録の両立（audio sessionの`.mixWithOthers`）
@@ -240,9 +244,9 @@ Mac appを`make install-app`で入れ直し、実機のMacで確かめた。**�
 
 1. **Macのライブの確定S（2026-12-17）を実収録で確かめる**: 実装・`make verify`・最終reviewまで済み、実機では未確認。`make install-app`の後の普段の会議で、L1の欠け（L3と比べる。`scripts/measure/union.rb`は`notetaked bench`のtsvを読むので、`timed.jsonl`のL1・L3をtsvへ変える小さなscriptが要る。まだ無い）、降格のlog（`serve.log`の「確定S」）、停止・区切りの最後の発話が残ることを見る。根拠の計測は実収録の抜粋10本で、欠け率が速報S 4.8%・確定S 1.7%（`scripts/measure/README.md`）
 
-1. **iPhone / Watch**（issue #29。ライブは速報Sの高速表示に特化し、DとL2を外す方針。2026-12-17にuserが決定）: `docs/ios-watch.md`に従って入れ、上の「実機で未確認」を順に確かめる。入れ直すにはXcodeへのアカウントログインが要る（userは当面しない決定）
-2. **userが画面の前にいる時**: 設定Windowの用語集（入力・保存・次の収録への反映。userが後回しにした）と、実マイク・system音声のライブの3層、静かな部屋でのL0の抑制を確かめる。Macの版を入れ替える時は、userの収録中でない時に了承を得て`make install-app`
-3. **userの日頃の利用から**: 話者分離の過分割・過統合、合成の誤選択、再ログイン後の自動起動の問い合わせを受ける。Watchの電池・中断・連続録音は`docs/ios-watch.md`
+2. **iPhone / Watch**（issue #29。ライブは速報Sの高速表示に特化し、DとL2を外す方針。2026-12-17にuserが決定。コードは変えたが実機は未検証）: `docs/ios-watch.md`に従って入れ、上の「実機で未確認」の「iPhone・Watchのライブを速報S 1本にした分」を含め、順に確かめる。入れ直すにはXcodeへのアカウントログインが要る（userは当面しない決定）
+3. **userが画面の前にいる時**: 設定Windowの用語集（入力・保存・次の収録への反映。userが後回しにした）と、実マイク・system音声のライブの3層、静かな部屋でのL0の抑制を確かめる。Macの版を入れ替える時は、userの収録中でない時に了承を得て`make install-app`
+4. **userの日頃の利用から**: 話者分離の過分割・過統合、合成の誤選択、再ログイン後の自動起動の問い合わせを受ける。Watchの電池・中断・連続録音は`docs/ios-watch.md`
 4. **Web版の構想**（issueは未作成、設計もspecも無い）: Googleログイン必須、データはGoogle Driveを正（ローカルはバッファ）、認可はGoogle OAuthでkeychain等の秘匿保存は使わずログインの都度取得、フロントはPicoRuby:wasmで完結、許可するアカウント（任意のGoogleか特定のWorkspaceドメインか）はサーバー起動時の設定で固定。まず、トークンをメモリ上のみで扱うOAuth（Authorization Code + PKCE等）、PicoRuby wasmからのHTTPS / fetch、Drive REST APIのscopeを調査する
 5. 次に落ちたserveがあれば、`~/Library/Logs/Notetake/serve.log`から終了理由を見る
 
