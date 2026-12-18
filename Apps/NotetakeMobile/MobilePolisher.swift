@@ -14,7 +14,7 @@ final class MobilePolisher {
     private let fusion: FusionService
     private let documents: URL
 
-    /// - Parameter fusion: ライブの合成と二段目が共有する、app全体で1つの`FusionService`
+    /// - Parameter fusion: 二段目と整形が共有する、app全体で1つの`FusionService`
     init(fusion: FusionService, documents: URL) {
         self.fusion = fusion
         self.documents = documents
@@ -32,7 +32,7 @@ final class MobilePolisher {
                 try await Polisher.polishFile(
                     timedURL: SessionFiles.timedURL(prefix: prefix, directory: documents),
                     outputURL: Polisher.polishedURL(prefix: prefix, directory: documents),
-                    // 二段目と同じ規則でライブの合成を優先し、modelを同時に呼ばない
+                    // 二段目と同じ`FusionService`を通し、modelを同時に呼ばない
                     fusion: fusion,
                     progress: { done, total in
                         Task { @MainActor in

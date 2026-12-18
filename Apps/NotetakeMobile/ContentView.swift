@@ -84,7 +84,7 @@ struct ContentView: View {
     }
 }
 
-/// ライブ表示。L1で出た発話をL2が直した時は、同じ行の文が替わり、印を付ける。末尾にL0（暫定）を出す
+/// ライブ表示。L1で出た発話を直す表示（同じ行の文が替わり、印を付ける）の作りは残すが、iPhoneはライブの合成を止めているので今は印が付かない。末尾にL0（暫定）を出す
 private struct LiveTranscriptSection: View {
     let utterances: [Utterance]
     let volatileText: String

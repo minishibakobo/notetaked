@@ -81,7 +81,7 @@ final class WatchRelayCoordinator {
         let liveSessions = liveSessions
         let outputDirectory = MobileRecordingStore.documentsDirectory()
         let captureRoot = MobileRecordingStore.captureRoot()
-        // 受け取り箱の列は`relay`をfeederに作る。`intake`は小片の残りの数（`backlog`）を、`wake`の判断と終わりの印が来ない収録を閉じる確認（`startTick`）へ渡す
+        // `WatchRecordingIngest`より後に作る受け取り箱の列を、箱へ入れて渡す
         let intakeBox = intakeBox
         let ingest = WatchRecordingIngest(
             configuration: .init(
@@ -231,7 +231,7 @@ final class WatchRelayCoordinator {
     }
 
     /// Watchの収録が閉じた（終わりの印の番号までそろった、または最後の小片から30分たった）時。
-    /// ライブの合成の残りを待ち終えてから、小片をつないだ全体で確定（L3）する
+    /// 収録を閉じる処理（`settled()`）を待ち終えてから、小片をつないだ全体で確定（L3）する
     private func recordingClosed(prefix: String, liveSession: LiveRecordingSession?) {
         delegate?.watchRelayChangedRecordings()
         Task { @MainActor in

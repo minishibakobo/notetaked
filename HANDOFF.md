@@ -169,7 +169,7 @@ Mac appを`make install-app`で入れ直し、実機のMacで確かめた。**�
     - `rotate`の連打で、旧収録の最後の発話が旧prefixで届くこと（連打そのものは確認済み）
     - 停止の後の、最後の数秒の発話が出ること。`daemon-realtest`の、消灯中のsystem音声の取り込みが変わらないこと
   - 区切りの後、新しい収録のライブ表示の始まりが、旧収録の`finish`（最大約5秒）を待つ。音声は先頭から読むので欠けない。遅れの大きさは実機で見る
-  - 閉じる時の待ちは、停止の始めから合計5秒。laneの出し切り（最後の発話の確定）は切らず、残りの時間で合成を待つ。出し切りが長いと最後の発話がL1のまま閉じやすくなる（L3の二段目が合成し直す）。出し切りにかかる時間は実機で見る（iPhoneも同じ）
+  - 閉じる時の待ちは、停止の始めから合計5秒。laneの出し切り（最後の発話の確定）は切らず、残りの時間で合成を待つ。出し切りが長いと最後の発話がL1のまま閉じやすくなる（L3の二段目が合成し直す）。出し切りにかかる時間は実機で見る（laneの出し切りはiPhoneにもあるが、合成の待ちはMacだけ）
   - `ServeSession`の順序（停止・区切り・再開・終了・開始の失敗・望む停止の再試行・確定し直しの拒否）は、偽の部品を差し込んだ`ServeSessionOrderTests`で固めた。実機（実daemon・実Speech）では動かしていない。順序の部品（`SerialWork`・`ServeLiveBridge`・`ServeResume`）にも別にテストがある
   - 同じ秒の中での開始→区切り→区切りで、3つ目のprefixが1つ目と重なる不具合を、この順序のテストが見つけて直した（直前のprefixより前へ戻さない。この割り当ては`RecordingPrefixAllocator`へ出して単体のテストもある）。実機の収録では確かめていない
   - Mac appで、L0（暫定）の更新が発話一覧を代入し直さなくなった（`LiveDisplayModel`）。SwiftUIの描き直しが実際に減ったかは実機で未確認
@@ -247,8 +247,8 @@ Mac appを`make install-app`で入れ直し、実機のMacで確かめた。**�
 2. **iPhone / Watch**（issue #29。ライブは速報Sの高速表示に特化し、DとL2を外す方針。2026-12-17にuserが決定。コードは変えたが実機は未検証）: `docs/ios-watch.md`に従って入れ、上の「実機で未確認」の「iPhone・Watchのライブを速報S 1本にした分」を含め、順に確かめる。入れ直すにはXcodeへのアカウントログインが要る（userは当面しない決定）
 3. **userが画面の前にいる時**: 設定Windowの用語集（入力・保存・次の収録への反映。userが後回しにした）と、実マイク・system音声のライブの3層、静かな部屋でのL0の抑制を確かめる。Macの版を入れ替える時は、userの収録中でない時に了承を得て`make install-app`
 4. **userの日頃の利用から**: 話者分離の過分割・過統合、合成の誤選択、再ログイン後の自動起動の問い合わせを受ける。Watchの電池・中断・連続録音は`docs/ios-watch.md`
-4. **Web版の構想**（issueは未作成、設計もspecも無い）: Googleログイン必須、データはGoogle Driveを正（ローカルはバッファ）、認可はGoogle OAuthでkeychain等の秘匿保存は使わずログインの都度取得、フロントはPicoRuby:wasmで完結、許可するアカウント（任意のGoogleか特定のWorkspaceドメインか）はサーバー起動時の設定で固定。まず、トークンをメモリ上のみで扱うOAuth（Authorization Code + PKCE等）、PicoRuby wasmからのHTTPS / fetch、Drive REST APIのscopeを調査する
-5. 次に落ちたserveがあれば、`~/Library/Logs/Notetake/serve.log`から終了理由を見る
+5. **Web版の構想**（issueは未作成、設計もspecも無い）: Googleログイン必須、データはGoogle Driveを正（ローカルはバッファ）、認可はGoogle OAuthでkeychain等の秘匿保存は使わずログインの都度取得、フロントはPicoRuby:wasmで完結、許可するアカウント（任意のGoogleか特定のWorkspaceドメインか）はサーバー起動時の設定で固定。まず、トークンをメモリ上のみで扱うOAuth（Authorization Code + PKCE等）、PicoRuby wasmからのHTTPS / fetch、Drive REST APIのscopeを調査する
+6. 次に落ちたserveがあれば、`~/Library/Logs/Notetake/serve.log`から終了理由を見る
 
 ## 参照
 

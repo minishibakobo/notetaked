@@ -20,7 +20,7 @@ final class MobileLiveSessionFactory: Sendable {
     /// 認識の資材を用意する。Sの資材が用意できなければ投げる（ライブはSだけで動く）。
     /// Dの資材と合成のmodelはライブでは使わず、停止後のL3（`MobileFinalizer`の`.dual`の一括認識と二段目）のために先に用意する。
     /// Dの資材が用意できなくてもL3は止まらず、一括認識の中でもう一度用意を試し、それも失敗すればSだけで認識する。
-    /// 合成のmodelが使えなければL3の二段目は合成せず、全ての発話をL1のまま残す（modelが使えるようになれば、回復が合成し直す）
+    /// 合成のmodelが使えなければL3の二段目は合成せず、全ての発話を一括認識（一段目）の文のまま残す（modelが使えるようになれば、回復が合成し直す）
     func prepare(locale: Locale) async throws -> Preparation {
         try await SystemLiveRecognizer.ensureAssets(locale: locale)
         var notices: [String] = []
@@ -31,7 +31,7 @@ final class MobileLiveSessionFactory: Sendable {
         }
         if !(await fusion.modelAvailable()) {
             notices.append(
-                "合成のmodelが使えないため、停止後のL3の二段目の合成を行わない（全ての発話をL1のまま残す）: "
+                "合成のmodelが使えないため、停止後のL3の二段目の合成を行わない（全ての発話を一括認識（一段目）の文のまま残す）: "
                     + (FoundationModelFuser.unavailabilityReason() ?? "理由不明"))
         }
         return Preparation(notices: notices)

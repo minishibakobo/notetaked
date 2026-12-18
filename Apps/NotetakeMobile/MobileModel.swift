@@ -13,8 +13,7 @@ final class MobileModel {
     private(set) var isRecording = false
     /// ライブ表示の状態。閉じた収録の遅れた再送は、表示中の収録のprefixと照らして混ぜない（Macと同じ`LiveDisplay`）
     private var display = LiveDisplay()
-    /// ライブ表示の発話。iPhoneのライブはL1（速報S）だけが届く。同じidの改訂で上書きする作り（`l1Text`が付く）は`LiveDisplay`が持つが、
-    /// ライブの合成を止めているので、今は上書きは起きない（停止後のL3の改訂は`timed.jsonl`へ書かれ、この表示へは届かない）
+    /// ライブ表示の発話。ライブの合成を止めているので、同じidの上書きは起きない
     var utterances: [Utterance] { display.utterances }
     /// L0（暫定）の文。確定すると消える
     var volatileText: String { display.volatile[.mic] ?? "" }
@@ -34,11 +33,11 @@ final class MobileModel {
 
     private let recorder = Recorder()
     private let liveSessions = MobileLiveSessionFactory()
-    /// 収録後の確定（L3の二段）。合成のgateはライブの合成と共有する
+    /// 収録後の確定（L3の二段）
     let finalizer: MobileFinalizer
     /// 直前に使った収録のprefix。同じ秒に開始と区切りが重なってもprefixが衝突しないよう、開始時刻をずらすのに使う
     private var lastPrefix: String?
-    /// 開いているマイクの収録。開く前に入れ、閉じて合成の残りを待ち終えた時に外す。
+    /// 開いているマイクの収録。開く前に入れ、閉じる処理（`settled()`）を待ち終えた時に外す。
     /// `lastPrefix`は次の収録の準備中に先に替わるので、開いているかの判断には使わない
     private var openMicRecordings = OpenRecordingBook()
     private var recordingStartedAtMS: Int64?
@@ -191,14 +190,14 @@ final class MobileModel {
         }
     }
 
-    /// 閉じた収録の合成の残りの待ちを、開始・区切り・停止の列（`lifecycleTask`）の外で行う。列の中で待つと、
+    /// 閉じた収録の閉じる処理（`settled()`）の待ちを、開始・区切り・停止の列（`lifecycleTask`）の外で行う。列の中で待つと、
     /// 次の操作が最大で待ちの上限（5秒）塞がれる。遅れて届いた結果は、閉じた収録の記録へ足され、
     /// 表示は収録のprefixが表示中のものと一致する時だけ上書きされる（`LiveDisplay`）
     private func settleInBackground(_ liveSession: LiveRecordingSession) {
         Task { @MainActor in
             await liveSession.settled()
             self.refreshRecordings()
-            // ライブの合成が済んでから確定する（閉じた収録の`timed.jsonl`への書き込みが、確定の取り込みと重ならないように）
+            // 収録を閉じる処理が済んでから確定する（閉じた収録の`timed.jsonl`への書き込みが、確定の取り込みと重ならないように）
             self.openMicRecordings.closed(liveSession.prefix)
             self.finalizer.enqueue(prefix: liveSession.prefix)
             self.finalizer.retryDeferred()
