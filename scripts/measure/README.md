@@ -150,6 +150,16 @@ ruby scripts/measure/union.rb <name=tsv> <name=tsv> ... [--pivot <name>] [--json
 - 同じ長さで別々の区間を落とした場合は、欠け+余分と置換の編集距離が同点になり、置換として整列されてUに入らない（抜粋10本で、3字以上の置換の連続は44字、Uの最大1.1%）。
 - 全員が落とした字はUに無いので、欠けに数えない。
 
+## timed.rb
+
+```
+ruby scripts/measure/timed.rb <prefix>.timed.jsonl                         # sourceごとのL1/L3の発話数・字数と、L1確定の遅れ(received_at-end)の中央値・最大
+ruby scripts/measure/timed.rb <prefix>.timed.jsonl --volatile <volatile-prefix.jsonl>   # 加えて、最初の文字までの時間(最初の暫定のat-start)の中央値・最大・件数・数えなかった件数
+ruby scripts/measure/timed.rb <prefix>.timed.jsonl --tsv <L1|L3> --source <mic|system|watch> > out.tsv   # union.rbが読めるtsv
+```
+
+L3の字数は、L3の`revision`の`text`があればその文で数える（`text`が無い改訂は置き換えない）。時刻はsegの`start`・`end`・`received_at`（デバイス時計のepoch ms）のままで、tsvにもそのまま書く。`union.rb L1=a.tsv L3=b.tsv --pivot L3`で、ライブ（L1）が最終版（L3）に対して落とした字を測れる。`--volatile`のファイルは1行1JSON（`{"at": epoch ms, "source": ..., "chars": ...}`）で、segごとに「1つ前のL1の到着より後で自分の到着以下の最初の`at`」を最初の暫定とみなす（窓の中でもsegの`start`より前の`at`は、発話にならなかった暫定とみなして捨て、その件数を別に出す。該当が無いsegは数えず、その件数も出す。同じ`received_at`は`start`順）。集計の出力は数字だけ。`--tsv`だけは、`union.rb`へ渡すため本文を含む（ファイルへ書く）。`--volatile`と`--tsv`の同時指定、`--tsv`なしの`--source`は使い方のエラー。
+
 ## 限界
 
 - 漢数字と算用数字の揺れ(`三人`と`3人`)は直さない。直すと別の誤りを隠すため。揺れは置換として数える。
