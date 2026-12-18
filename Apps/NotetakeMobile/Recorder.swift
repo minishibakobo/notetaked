@@ -9,7 +9,7 @@ enum RecorderError: Error {
     case microphoneUnavailable
 }
 
-/// マイク入力（AVCaptureSession）→ 16kHz mono → `LiveRecordingSession`（生音声の保存と、2系統の文字起こし）をつなぐiPhone側のマイク収録。
+/// マイク入力（AVCaptureSession）→ 16kHz mono → `LiveRecordingSession`（生音声の保存と、速報Sの1系統の文字起こし）をつなぐiPhone側のマイク収録。
 /// 空間収録（FOA）対応機材ではW chを`LiveRecordingSession`へ、4chをDirectionEstimatorへ流し、発話ごとの方位と、
 /// 1秒ごとの方位（生音声のmetaの`direction`行）を作る
 @available(iOS 26, *)

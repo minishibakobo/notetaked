@@ -18,8 +18,6 @@ protocol WatchRelayCoordinatorDelegate: AnyObject {
 @MainActor
 @Observable
 final class WatchRelayCoordinator {
-    /// Watchの小片が溜まっている件数がこれ以上なら、ライブの認識を1系統にする
-    private nonisolated static let singleBacklog = 3
     private static let tickInterval: Duration = .seconds(60)
     private static let retentionDefaultsKey = "watchRetentionLastRunMS"
 
@@ -83,7 +81,7 @@ final class WatchRelayCoordinator {
         let liveSessions = liveSessions
         let outputDirectory = MobileRecordingStore.documentsDirectory()
         let captureRoot = MobileRecordingStore.captureRoot()
-        // 受け取り箱の列は`relay`をfeederに作る。`intake`はWatchのライブ処理を始める時に、まとめて届いたか（遅れ）を見る
+        // 受け取り箱の列は`relay`をfeederに作る。`intake`は小片の残りの数（`backlog`）を、`wake`の判断と終わりの印が来ない収録を閉じる確認（`startTick`）へ渡す
         let intakeBox = intakeBox
         let ingest = WatchRecordingIngest(
             configuration: .init(
@@ -101,18 +99,12 @@ final class WatchRelayCoordinator {
                 },
                 openLive: { prefix, chunk in
                     let preparation = try await liveSessions.prepare(locale: MobileLiveSessionFactory.locale)
-                    // 小片はまとめて届く（実時間より速い）ので、溜まっている時は1系統へ降格して負荷を抑える。
-                    // 確定（L3）は2系統のまま
-                    let mode: DualLiveRecognizer.Mode =
-                        intakeBox.backlog >= Self.singleBacklog ? .single : preparation.mode
                     for notice in preparation.notices { Diag.log("watch live: \(notice)") }
                     let liveSession = try await liveSessions.open(
                         prefix: prefix, source: .watch, platform: .watchos, owner: chunk.owner,
                         deviceID: chunk.device, deviceName: chunk.deviceName,
                         input: InputDevice(name: "Apple Watch", uid: chunk.device, spatial: false),
-                        locale: MobileLiveSessionFactory.locale, mode: mode,
-                        // 小片が実時間より速く届くので、遅れの判定が成り立たない。確定Sは足さない
-                        precise: false, direction: nil)
+                        locale: MobileLiveSessionFactory.locale, direction: nil)
                     let events = liveSession.events
                     Task { @MainActor in
                         for await event in events { box.value?.handleLive(event) }

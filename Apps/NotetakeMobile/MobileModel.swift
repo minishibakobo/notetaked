@@ -13,7 +13,8 @@ final class MobileModel {
     private(set) var isRecording = false
     /// ライブ表示の状態。閉じた収録の遅れた再送は、表示中の収録のprefixと照らして混ぜない（Macと同じ`LiveDisplay`）
     private var display = LiveDisplay()
-    /// ライブ表示の発話。L1で出て、L2で文が変わった発話は同じidで上書きされる（`l1Text`が付く）
+    /// ライブ表示の発話。iPhoneのライブはL1（速報S）だけが届く。同じidの改訂で上書きする作り（`l1Text`が付く）は`LiveDisplay`が持つが、
+    /// ライブの合成を止めているので、今は上書きは起きない（停止後のL3の改訂は`timed.jsonl`へ書かれ、この表示へは届かない）
     var utterances: [Utterance] { display.utterances }
     /// L0（暫定）の文。確定すると消える
     var volatileText: String { display.volatile[.mic] ?? "" }
@@ -40,8 +41,6 @@ final class MobileModel {
     /// 開いているマイクの収録。開く前に入れ、閉じて合成の残りを待ち終えた時に外す。
     /// `lastPrefix`は次の収録の準備中に先に替わるので、開いているかの判断には使わない
     private var openMicRecordings = OpenRecordingBook()
-    /// 収録中の認識の系統。収録の始めに、Dの資材を用意できたかで決める
-    private var liveMode = DualLiveRecognizer.Mode.dual
     private var recordingStartedAtMS: Int64?
     /// 開始と停止を1本の列にする。準備中の停止は開始が終わってから`recorder.stop()`へ届き、
     /// 再開は停止の完了を待つ（`Recorder.start`が`await`の間に再入されるのを避ける）
@@ -134,7 +133,6 @@ final class MobileModel {
             var startingPrefix: String?
             do {
                 let preparation = try await self.liveSessions.prepare(locale: MobileLiveSessionFactory.locale)
-                self.liveMode = preparation.mode
                 for notice in preparation.notices { Diag.log("live: \(notice)") }
                 // 準備中に停止が押されたら、マイクを開かずに終える
                 guard self.isRecording else { return }
@@ -236,7 +234,7 @@ final class MobileModel {
         return prefix
     }
 
-    /// 新しい収録のライブ処理を始め、表示を新しい収録へ切り替える。切り替えた後は古い収録のL2の再送が
+    /// 新しい収録のライブ処理を始め、表示を新しい収録へ切り替える。切り替えた後は古い収録の遅れた通知が
     /// 届いても、prefixが違うので表示へ混ぜない
     private func openLiveSession(
         prefix: String, input: InputDevice, direction: @escaping @Sendable (Int64, Int64) async -> Direction?
@@ -247,9 +245,8 @@ final class MobileModel {
         do {
             liveSession = try await liveSessions.open(
                 prefix: prefix, source: .mic, owner: settings.ownerName, deviceID: settings.deviceID,
-                deviceName: settings.deviceName, input: input, locale: MobileLiveSessionFactory.locale, mode: liveMode,
-                // 確定Sを足した3本の同時実行の負荷を、iPhoneの実機で確かめていないため足さない（実機確認が済むまで）
-                precise: false, direction: direction)
+                deviceName: settings.deviceName, input: input, locale: MobileLiveSessionFactory.locale,
+                direction: direction)
         } catch {
             openMicRecordings.closed(prefix)
             throw error
